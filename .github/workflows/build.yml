@@ -354,6 +354,12 @@ jobs:
           sub(main, 'R.id.main_setting -> {', 'R.id.main_dl -> startActivity(Intent(this, hub.dl.DownloadActivity::class.java))\n                R.id.main_setting -> {')
           # Ky bang khoa co dinh de cai de duoc
           open('app/build.gradle', 'a').write('\nandroid.signingConfigs.debug.storeFile = file(System.getenv("HUB_KS"))\n')
+          # Giot kinh khi cham
+          sub('app/src/main/java/hub/fx/HubFx.kt', 'paint.style = Paint.Style.STROKE', """paint.style = Paint.Style.FILL
+                      paint.color = -1
+                      paint.alpha = alpha / 3
+                      canvas.drawCircle(b.x, b.y, (24 + 16 * p) * d, paint)
+                      paint.style = Paint.Style.STROKE""")
           PY
           pip install --break-system-packages pillow
           python3 patch.py
