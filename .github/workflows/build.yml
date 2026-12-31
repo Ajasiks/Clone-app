@@ -1,376 +1,351 @@
-name: build-clone
-on: [push, workflow_dispatch]
+name: glass-demo
+on: workflow_dispatch
 jobs:
   apk:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: ALEX5402/NewBlackbox
-          ref: 89b59836c66f173756a4ae258cf379a957649820
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '21' }
-      - name: Lay khoa ky co dinh
-        env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Tao project
         run: |
-          test -n "$KEYSTORE_B64" || { echo "Thieu secret KEYSTORE_B64"; exit 1; }
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/hub.p12"
-          echo "HUB_KS=$RUNNER_TEMP/hub.p12" >> "$GITHUB_ENV"
-      - name: Patch
-        run: |
-          cat > patch.py <<'PY'
-          def sub(path, old, new):
-              s = open(path, encoding='utf-8').read()
-              assert old in s, f'Khong tim thay {old!r} trong {path}'
-              open(path, 'w', encoding='utf-8').write(s.replace(old, new, 1))
-          core = 'Bcore/src/main/java/top/niunaijun/blackbox/'
-          sub(core + 'app/configuration/ClientConfiguration.java', '"-1003719573856"', '""')
-          sub(core + 'utils/LogSender.java',
-              'public static String send(String chatId, File logFile, String caption) {',
-              'public static String send(String chatId, File logFile, String caption) {\n        if (true) return null;')
-          main = 'app/src/main/java/top/niunaijun/blackboxa/view/main/MainActivity.kt'
-          sub(main, 'negativeButton(text = "Later") { Log.w(TAG, "User postponed storage permission") }', '')
-          sub(main, 'Log.w(TAG, "Storage permission still not granted")', 'showStoragePermissionDialog()')
-          sub(main, '"Storage Permission Required"', '"Cần quyền truy cập file"')
-          # 1 APK duy nhat
-          sub('app/build.gradle', 'enable true', 'enable false')
-          # An Fake Location, Open Source, Telegram; them nut doi ngon ngu
-          menu = 'app/src/main/res/menu/menu_main.xml'
-          for i in ['fake_location', 'main_git', 'main_tg']:
-              sub(menu, f'android:id="@+id/{i}"', f'android:id="@+id/{i}" android:visible="false"')
-          sub(menu, '</menu>', '<item android:id="@+id/main_lang" android:title="Tiếng Việt / English" app:showAsAction="never" />\n</menu>')
-          sub(main, 'R.id.main_git -> {', """R.id.main_lang -> {
-                              val vi = resources.configuration.locales[0].language == "vi"
-                              androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(
-                                  androidx.core.os.LocaleListCompat.forLanguageTags(if (vi) "en" else "vi"))
-                          }
-                          R.id.main_git -> {""")
-          sub('app/src/main/AndroidManifest.xml', '</application>',
-              '<service android:name="androidx.appcompat.app.AppLocalesMetadataHolderService" android:enabled="false" android:exported="false"><meta-data android:name="autoStoreLocales" android:value="true" /></service>\n    </application>')
-          vi = dict(choose="Chọn", choose_app="Chọn ứng dụng", installed_app="Ứng dụng đã cài", empty_empty="Trống",
-            filter="Lọc", setting="Cài đặt", permission_setting="Cài đặt", userRemark="Tên người dùng", done="Xong", cancel="Hủy",
-            app_stop="Dừng chạy", app_stop_hint="Buộc dừng %s?", is_stop="Đã dừng %s", app_clear="Xóa dữ liệu",
-            app_clear_hint="Xóa dữ liệu của %s?", app_remove="Gỡ ứng dụng", app_shortcut="Tạo lối tắt",
-            shortcut_name="Tên lối tắt", install_success="Cài thành công", install_fail="Cài thất bại: %s",
-            install_fail_no_msg="Cài thất bại", uninstall_success="Gỡ thành công", uninstall_fail="Gỡ thất bại",
-            uninstall_app="Gỡ ứng dụng", uninstall_app_hint="Gỡ %s? Dữ liệu liên quan sẽ bị xóa.",
-            remove_success="Đã xóa", clear_success="Đã xóa dữ liệu", start_fail="Mở thất bại", other="Khác",
-            use_vpn_network="Dùng mạng VPN", disable_flag_secure="Cho phép chụp màn hình",
-            gms_manager="Quản lý GMS", enable_gms="Bật dịch vụ", disable_gms="Tắt dịch vụ")
-          import os
-          os.makedirs('app/src/main/res/values-vi', exist_ok=True)
-          open('app/src/main/res/values-vi/strings.xml', 'w', encoding='utf-8').write('<resources>\n' +
-              ''.join(f'<string name="{k}">{v}</string>\n' for k, v in vi.items()) + '</resources>\n')
-          # Ten va icon HUBVN Clone
-          import glob, os, re
-          from PIL import Image, ImageDraw
-          res = 'app/src/main/res/'
-          for p in glob.glob(res + 'values*/strings.xml'):
-              s = open(p, encoding='utf-8').read().replace('BlackBox', 'HUBVN Clone')
-              s = re.sub(r'(<string name="app_name"[^>]*>)[^<]*<', r'\1HUBVN Clone<', s)
-              open(p, 'w', encoding='utf-8').write(s)
-          S = 2048
-          g = Image.new('RGB', (1, S))
-          for i in range(S):
-              g.putpixel((0, i), tuple(int(a + (b - a) * i / S) for a, b in zip((108, 78, 255), (22, 182, 230))))
-          bg = g.resize((S, S)).convert('RGBA')
-          fg = Image.new('RGBA', (S, S))
-          ImageDraw.Draw(fg).rounded_rectangle((440, 440, 1330, 1330), 210, fill=(255, 255, 255, 120))
-          top = Image.new('RGBA', (S, S))
-          d = ImageDraw.Draw(top)
-          d.rounded_rectangle((720, 720, 1610, 1610), 210, fill='white')
-          d.rounded_rectangle((1110, 940, 1220, 1390), 55, fill=(72, 100, 240))
-          d.rounded_rectangle((940, 1110, 1390, 1220), 55, fill=(72, 100, 240))
-          fg.alpha_composite(top)
-          full = Image.alpha_composite(bg, fg)
-          mask = Image.new('L', (S, S))
-          ImageDraw.Draw(mask).rounded_rectangle((0, 0, S - 1, S - 1), 460, fill=255)
-          full.putalpha(mask)
-          def save(img, folder, name, size):
-              os.makedirs(res + folder, exist_ok=True)
-              img.resize((size, size), Image.LANCZOS).save(res + folder + '/' + name)
-          save(full, 'mipmap-xxxhdpi', 'hub_icon.png', 192)
-          save(bg, 'drawable-nodpi', 'hub_bg.png', 432)
-          save(fg, 'drawable-nodpi', 'hub_fg.png', 432)
-          os.makedirs(res + 'mipmap-anydpi-v26', exist_ok=True)
-          open(res + 'mipmap-anydpi-v26/hub_icon.xml', 'w').write(
-              '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">'
-              '<background android:drawable="@drawable/hub_bg"/><foreground android:drawable="@drawable/hub_fg"/></adaptive-icon>')
-          for p in glob.glob(res + '**/*.xml', recursive=True) + ['app/src/main/AndroidManifest.xml']:
-              s = open(p, encoding='utf-8').read()
-              n = re.sub(r'@mipmap/ic_launcher(_round)?(?![\w])', '@mipmap/hub_icon', s)
-              if n != s:
-                  open(p, 'w', encoding='utf-8').write(n)
-          # man hinh cho can anh bitmap, khong dung icon adaptive
-          save(full, 'drawable-nodpi', 'hub_splash.png', 288)
-          p = res + 'drawable/splash.xml'
-          s = open(p).read().replace('@mipmap/hub_icon', '@drawable/hub_splash')
-          open(p, 'w').write(s)
-          # Hieu ung bam (chi trong man hinh cua HUBVN Clone, khong dung vao app clone)
-          os.makedirs('app/src/main/java/hub/fx', exist_ok=True)
-          open('app/src/main/java/hub/fx/HubFx.kt', 'w', encoding='utf-8').write("""package hub.fx
-
-          import android.app.Activity
-          import android.app.Application
-          import android.content.Context
-          import android.graphics.*
-          import android.os.Bundle
-          import android.os.SystemClock
-          import android.view.*
-          import kotlin.math.cos
-          import kotlin.math.sin
-          import kotlin.random.Random
-
-          object HubFx {
-              fun on(c: Context) = c.getSharedPreferences("hubfx", 0).getBoolean("on", true)
-              fun toggle(c: Context) = c.getSharedPreferences("hubfx", 0).edit().putBoolean("on", !on(c)).apply()
-
-              fun install(app: Application) = app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-                  override fun onActivityResumed(a: Activity) {
-                      if (!a.javaClass.name.startsWith("top.niunaijun.blackboxa.view")) return
-                      val old = a.window.callback ?: return
-                      if (old is Touch) return
-                      val decor = a.window.decorView as ViewGroup
-                      val fx = FxView(a)
-                      fx.elevation = 1000f
-                      fx.outlineProvider = null
-                      decor.addView(fx, ViewGroup.LayoutParams(-1, -1))
-                      a.window.callback = Touch(old, fx)
-                  }
-                  override fun onActivityCreated(a: Activity, b: Bundle?) {}
-                  override fun onActivityStarted(a: Activity) {}
-                  override fun onActivityPaused(a: Activity) {}
-                  override fun onActivityStopped(a: Activity) {}
-                  override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
-                  override fun onActivityDestroyed(a: Activity) {}
-              })
+          mkdir -p app/src/main/java/com/hub/glass/
+          cat > settings.gradle.kts <<'HUBEOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include(":app")
+          HUBEOF
+          cat > gradle.properties <<'HUBEOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx3g
+          HUBEOF
+          cat > build.gradle.kts <<'HUBEOF'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+              id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
           }
+          HUBEOF
+          cat > app/build.gradle.kts <<'HUBEOF'
+          plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id("org.jetbrains.kotlin.plugin.compose") }
+          android {
+              namespace = "com.hub.glass"
+              compileSdk = 35
+              defaultConfig { applicationId = "com.hub.glass"; minSdk = 24; targetSdk = 34; versionCode = 1; versionName = "1" }
+              buildFeatures { compose = true }
+              compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies {
+              implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.foundation:foundation")
+              implementation("androidx.activity:activity-compose:1.9.3")
+              implementation("androidx.dynamicanimation:dynamicanimation:1.0.0")
+          }
+          HUBEOF
+          cat > app/src/main/AndroidManifest.xml <<'HUBEOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:label="Glass Demo" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          HUBEOF
+          cat > app/src/main/java/com/hub/glass/MainActivity.kt <<'HUBEOF'
+          package com.hub.glass
 
-          class Touch(private val old: Window.Callback, private val fx: FxView) : Window.Callback by old {
-              override fun dispatchTouchEvent(e: MotionEvent): Boolean {
-                  if (e.actionMasked == MotionEvent.ACTION_DOWN && HubFx.on(fx.context)) {
-                      fx.burst(e.x, e.y)
-                      fx.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                      fx.playSoundEffect(SoundEffectConstants.CLICK)
-                  }
-                  return old.dispatchTouchEvent(e)
+          import android.os.Bundle
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContent { GlassDemo() }
               }
           }
+          HUBEOF
+          cat > app/src/main/java/com/hub/glass/LiquidGlassShader.kt <<'HUBEOF'
+          package com.hub.glass
 
-          class FxView(c: Context) : View(c) {
-              private class Burst(val x: Float, val y: Float, val t: Long, val seed: Int)
-              private val list = ArrayList<Burst>()
+          // content = nền đã blur
+          const val GLASS_AGSL = """
+          uniform shader content;
+          uniform float2 size; uniform float2 light;
+          uniform float radius; uniform float spec; uniform float refr;
+          float sdf(float2 p) { float2 q = abs(p) - (size*0.5 - radius);
+            return length(max(q,0.0)) + min(max(q.x,q.y),0.0) - radius; }
+          half4 main(float2 xy) {
+            float2 p = xy - size*0.5;
+            float d = sdf(p);
+            float2 n = normalize(float2(sdf(p+float2(1,0))-sdf(p-float2(1,0)),
+                                        sdf(p+float2(0,1))-sdf(p-float2(0,1))) + 0.0001);
+            float edge = smoothstep(-28.0, 0.0, d);
+            half4 c = content.eval(xy - n * edge * edge * refr);
+            float rim = smoothstep(-3.0, -0.5, d);
+            float dir = clamp(dot(n, normalize(float2(-1,-1)))*0.5 + 0.5, 0.0, 1.0);
+            float glow = exp(-distance(xy, light) / (size.y*0.5 + 1.0));
+            c.rgb += half3(spec * (rim*(0.15 + dir*0.85) + glow*0.18));
+            c.rgb += half3((fract(sin(dot(xy, float2(12.99,78.23)))*43758.5) - 0.5) / 64.0);
+            return c;
+          }
+          """
+
+          // Cho cửa sổ nổi: chỉ vẽ ánh sáng, không lấy được nền phía sau
+          const val RIM_AGSL = """
+          uniform float2 size; uniform float2 light; uniform float radius;
+          half4 main(float2 xy) {
+            float2 q = abs(xy - size*0.5) - (size*0.5 - radius);
+            float d = length(max(q,0.0)) + min(max(q.x,q.y),0.0) - radius;
+            float rim = smoothstep(-3.0, -0.5, d) * (1.0 - 0.8*(xy.x+xy.y)/(size.x+size.y));
+            float glow = exp(-distance(xy, light) / (size.y*0.6 + 1.0)) * 0.25;
+            float a = clamp(rim*0.8 + glow, 0.0, 1.0) * step(d, 0.0);
+            return half4(a, a, a, a);
+          }
+          """
+          HUBEOF
+          cat > app/src/main/java/com/hub/glass/LiquidGlassModifier.kt <<'HUBEOF'
+          package com.hub.glass
+
+          import android.app.ActivityManager
+          import android.content.Context
+          import android.graphics.Bitmap
+          import android.graphics.ColorMatrix
+          import android.graphics.ColorMatrixColorFilter
+          import android.graphics.RenderEffect
+          import android.graphics.RuntimeShader
+          import android.graphics.Shader
+          import android.os.Build
+          import android.os.PowerManager
+          import android.os.Process
+          import androidx.compose.animation.core.*
+          import androidx.compose.foundation.gestures.awaitEachGesture
+          import androidx.compose.foundation.gestures.awaitFirstDown
+          import androidx.compose.foundation.isSystemInDarkTheme
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.composed
+          import androidx.compose.ui.draw.drawWithContent
+          import androidx.compose.ui.geometry.*
+          import androidx.compose.ui.graphics.*
+          import androidx.compose.ui.graphics.drawscope.Stroke
+          import androidx.compose.ui.graphics.drawscope.clipPath
+          import androidx.compose.ui.graphics.drawscope.translate
+          import androidx.compose.ui.graphics.graphicsLayer
+          import androidx.compose.ui.graphics.layer.GraphicsLayer
+          import androidx.compose.ui.graphics.layer.drawLayer
+          import androidx.compose.ui.input.pointer.pointerInput
+          import androidx.compose.ui.layout.onGloballyPositioned
+          import androidx.compose.ui.layout.positionInRoot
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.unit.Dp
+          import androidx.compose.ui.unit.dp
+
+          class GlassState(val layer: GraphicsLayer) { var origin by mutableStateOf(Offset.Zero) }
+
+          @Composable
+          fun rememberGlassState(): GlassState {
+              val layer = rememberGraphicsLayer()
+              return remember(layer) { GlassState(layer) }
+          }
+
+          /** Gắn vào NỀN. Card kính phải nằm cạnh nền, không được là con của nó. */
+          fun Modifier.glassSource(s: GlassState) = onGloballyPositioned { s.origin = it.positionInRoot() }
+              .drawWithContent { s.layer.record { this@drawWithContent.drawContent() }; drawLayer(s.layer) }
+
+          fun isWeakDevice(c: Context): Boolean {
+              val am = c.getSystemService(ActivityManager::class.java)
+              val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+              return am.isLowRamDevice || c.getSystemService(PowerManager::class.java).isPowerSaveMode ||
+                  (!Process.is64Bit() && info.totalMem < 4_500_000_000L)
+          }
+
+          fun Modifier.liquidGlass(
+              state: GlassState, blurRadius: Dp = 18.dp, cornerRadius: Dp = 24.dp,
+              tintAlpha: Float = 0.3f, specularStrength: Float = 0.5f, enableRefraction: Boolean = true
+          ): Modifier = composed {
+              val context = LocalContext.current
+              val dark = isSystemInDarkTheme()
+              val blur = Build.VERSION.SDK_INT >= 31 && !remember { isWeakDevice(context) }
+              val layer = rememberGraphicsLayer()
+              val cache = remember(blurRadius, cornerRadius, specularStrength, enableRefraction) { EffectCache() }
+              var pos by remember { mutableStateOf(Offset.Zero) }
+              var target by remember { mutableStateOf(Offset.Zero) }
+              var pressed by remember { mutableStateOf(false) }
+              val light = animateOffsetAsState(target, spring(0.6f, 300f), label = "light")
+              val scale = animateFloatAsState(if (pressed) 0.97f else 1f, spring(0.45f, 500f), label = "scale")
+              val noise = remember { noiseBrush() }
+
+              this.onGloballyPositioned { pos = it.positionInRoot() }
+                  .pointerInput(Unit) {
+                      awaitEachGesture {
+                          target = awaitFirstDown(requireUnconsumed = false).position; pressed = true
+                          do {
+                              val e = awaitPointerEvent()
+                              target = e.changes.first().position
+                          } while (e.changes.any { it.pressed })
+                          pressed = false; target = Offset.Zero
+                      }
+                  }
+                  .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+                  .drawWithContent {
+                      val r = cornerRadius.toPx()
+                      val path = Path().apply { addRoundRect(RoundRect(size.toRect(), CornerRadius(r))) }
+                      clipPath(path) {
+                          if (blur) {
+                              layer.record {
+                                  translate(state.origin.x - pos.x, state.origin.y - pos.y) { drawLayer(state.layer) }
+                              }
+                              layer.renderEffect = cache.get(size, light.value, r, blurRadius.toPx(),
+                                  specularStrength, if (enableRefraction) 18.dp.toPx() else 0f)
+                              drawLayer(layer)
+                          }
+                          val tint = if (dark) Color.Black else Color.White
+                          drawRect(tint.copy(alpha = if (blur) tintAlpha else maxOf(tintAlpha, 0.6f)))
+                          if (Build.VERSION.SDK_INT < 33) {
+                              drawRect(Brush.radialGradient(listOf(Color.White.copy(0.18f * specularStrength), Color.Transparent),
+                                  center = light.value, radius = size.maxDimension))
+                              if (blur) drawRect(noise, alpha = 0.04f)
+                          }
+                      }
+                      drawPath(path, Brush.linearGradient(listOf(Color.White.copy(specularStrength),
+                          Color.White.copy(0.05f), Color.White.copy(specularStrength * 0.3f))), style = Stroke(1.dp.toPx()))
+                      drawContent()
+                  }
+          }
+
+          fun noiseBrush(): ShaderBrush {
+              val rnd = java.util.Random(1)
+              val pixels = IntArray(64 * 64) { val v = rnd.nextInt(256); android.graphics.Color.rgb(v, v, v) }
+              val bmp = Bitmap.createBitmap(pixels, 64, 64, Bitmap.Config.ARGB_8888).asImageBitmap()
+              return ShaderBrush(ImageShader(bmp, TileMode.Repeated, TileMode.Repeated))
+          }
+
+          /** Chỉ tạo lại RenderEffect khi kích thước hoặc điểm sáng đổi. */
+          private class EffectCache {
+              private var key: Pair<Size, Offset>? = null
+              private var effect: androidx.compose.ui.graphics.RenderEffect? = null
+              private val shader = if (Build.VERSION.SDK_INT >= 33) RuntimeShader(GLASS_AGSL) else null
+
+              fun get(size: Size, light: Offset, r: Float, blurPx: Float, spec: Float, refr: Float)
+                  : androidx.compose.ui.graphics.RenderEffect? {
+                  if (Build.VERSION.SDK_INT < 31) return null
+                  if (key == size to light) return effect
+                  key = size to light
+                  val sat = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.5f) })
+                  var fx = RenderEffect.createColorFilterEffect(sat,
+                      RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP))
+                  if (Build.VERSION.SDK_INT >= 33 && shader != null) {
+                      shader.setFloatUniform("size", size.width, size.height)
+                      shader.setFloatUniform("light", light.x, light.y)
+                      shader.setFloatUniform("radius", r)
+                      shader.setFloatUniform("spec", spec)
+                      shader.setFloatUniform("refr", refr)
+                      fx = RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(shader, "content"), fx)
+                  }
+                  return fx.asComposeRenderEffect().also { effect = it }
+              }
+          }
+          HUBEOF
+          cat > app/src/main/java/com/hub/glass/LiquidGlassOverlayView.kt <<'HUBEOF'
+          package com.hub.glass
+
+          import android.content.Context
+          import android.content.res.Configuration
+          import android.graphics.*
+          import android.os.Build
+          import android.view.MotionEvent
+          import android.widget.FrameLayout
+          import androidx.dynamicanimation.animation.*
+
+          /** Dùng cho WindowManager. Không blur được app phía sau, chỉ giả kính bằng tint + ánh sáng. */
+          class LiquidGlassOverlayView(context: Context, private val corner: Float = 24f) : FrameLayout(context) {
+              private val d = resources.displayMetrics.density
               private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-              private val colors = intArrayOf(0xFF6C4EFF.toInt(), 0xFF16B6E6.toInt(), 0xFFFF5FA2.toInt(), 0xFFFFC93C.toInt())
+              private val rim = if (Build.VERSION.SDK_INT >= 33) RuntimeShader(RIM_AGSL) else null
+              private var lx = 0f
+              private var ly = 0f
+              private val sx = spring { lx = it }
+              private val sy = spring { ly = it }
 
-              fun burst(x: Float, y: Float) {
-                  list.add(Burst(x, y, SystemClock.uptimeMillis(), Random.nextInt()))
-                  invalidate()
+              init { setWillNotDraw(false) }
+
+              private fun spring(set: (Float) -> Unit) = SpringAnimation(FloatValueHolder()).apply {
+                  spring = SpringForce(0f).setStiffness(300f).setDampingRatio(0.6f)
+                  addUpdateListener { _, v, _ -> set(v); invalidate() }
+              }
+
+              override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+                  val up = e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL
+                  sx.animateToFinalPosition(if (up) 0f else e.x)
+                  sy.animateToFinalPosition(if (up) 0f else e.y)
+                  return super.dispatchTouchEvent(e)
               }
 
               override fun onDraw(canvas: Canvas) {
-                  val now = SystemClock.uptimeMillis()
-                  val d = resources.displayMetrics.density
-                  list.removeAll { now - it.t > 450 }
-                  for (b in list) {
-                      val p = (now - b.t) / 450f
-                      val alpha = (255 * (1 - p)).toInt()
+                  val r = corner * d
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+                  paint.style = Paint.Style.FILL
+                  paint.shader = null
+                  paint.color = if (dark) 0xCC15151C.toInt() else 0xD9F4F4FA.toInt()
+                  canvas.drawRoundRect(0f, 0f, w, h, r, r, paint)
+                  paint.color = Color.BLACK
+                  if (Build.VERSION.SDK_INT >= 33 && rim != null) {
+                      rim.setFloatUniform("size", w, h)
+                      rim.setFloatUniform("light", lx, ly)
+                      rim.setFloatUniform("radius", r)
+                      paint.shader = rim
+                  } else {
                       paint.style = Paint.Style.STROKE
-                      paint.strokeWidth = 3 * d
-                      paint.color = colors[0]
-                      paint.alpha = alpha
-                      canvas.drawCircle(b.x, b.y, 45 * d * p, paint)
-                      paint.style = Paint.Style.FILL
-                      val r = Random(b.seed)
-                      for (i in 0 until 12) {
-                          val angle = i * 0.5236f + r.nextFloat() * 0.4f
-                          val dist = (30 + r.nextInt(40)) * d * p
-                          paint.color = colors[i % 4]
-                          paint.alpha = alpha
-                          canvas.drawCircle(b.x + cos(angle) * dist, b.y + sin(angle) * dist, 4 * d * (1 - p), paint)
-                      }
+                      paint.strokeWidth = d
+                      paint.shader = LinearGradient(0f, 0f, w, h, 0x99FFFFFF.toInt(), 0x11FFFFFF, Shader.TileMode.CLAMP)
                   }
-                  if (list.isNotEmpty()) postInvalidateOnAnimation()
+                  canvas.drawRoundRect(0f, 0f, w, h, r, r, paint)
               }
           }
-          """)
-          sub('app/src/main/java/top/niunaijun/blackboxa/app/App.kt', 'super.onCreate()', 'super.onCreate()\n            hub.fx.HubFx.install(this)')
-          sub(menu, '</menu>', '<item android:id="@+id/main_fx" android:title="Bật/Tắt hiệu ứng" app:showAsAction="never" />\n</menu>')
-          sub(main, 'R.id.main_git -> {', 'R.id.main_fx -> hub.fx.HubFx.toggle(this)\n                R.id.main_git -> {')
-          # Nut + luon hien (truoc day vuot len la an)
-          s = open(main, encoding='utf-8').read()
-          s, n = re.subn(r'if \(show\) \{\s*viewBinding\.fab\.animate\(\).*?\} else \{.*?\n            \}',
-              'viewBinding.fab.show()\n            viewBinding.fab.translationY = 0f\n            viewBinding.fab.alpha = 1f', s, flags=re.S)
-          assert n == 1
-          # Xoa han 3 muc menu khong dung
-          s, n = re.subn(r'\n\s*R\.id\.(main_git|main_tg|fake_location) -> \{.*?startActivity\(intent\)\n\s*\}', '', s, flags=re.S)
-          assert n == 3
-          open(main, 'w', encoding='utf-8').write(s)
-          m = open(menu, encoding='utf-8').read()
-          m, n = re.subn(r'<item[^>]*android:visible="false"[^>]*/>', '', m)
-          assert n == 3
-          open(menu, 'w', encoding='utf-8').write(m)
-          # Cho phep cua so bat len / chia man hinh doi kich thuoc
-          for p in ['app/src/main/AndroidManifest.xml', 'Bcore/src/main/AndroidManifest.xml']:
-              sub(p, '<application', '<application android:resizeableActivity="true"')
-          # Man hinh tai ung dung (danh sach nam trong apps.json cua repo)
-          os.makedirs('app/src/main/java/hub/dl', exist_ok=True)
-          kt = r"""package hub.dl
+          HUBEOF
+          cat > app/src/main/java/com/hub/glass/GlassDemo.kt <<'HUBEOF'
+          package com.hub.glass
 
-          import android.app.*
-          import android.content.Intent
-          import android.net.Uri
-          import android.os.*
-          import android.util.Base64
-          import android.widget.*
-          import java.io.File
-          import java.net.HttpURLConnection
-          import java.net.URL
-          import org.json.JSONArray
-          import top.niunaijun.blackbox.BlackBoxCore
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.isSystemInDarkTheme
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.text.BasicText
+          import androidx.compose.runtime.Composable
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.*
+          import androidx.compose.ui.text.TextStyle
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
 
-          class DownloadActivity : Activity() {
-              private val ui = Handler(Looper.getMainLooper())
-              private lateinit var box: LinearLayout
-
-              override fun onCreate(state: Bundle?) {
-                  super.onCreate(state)
-                  box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 40, 40, 40) }
-                  setContentView(ScrollView(this).apply {
-                      fitsSystemWindows = true
-                      addView(box)
-                  })
-                  load()
-              }
-
-              override fun onDestroy() { ui.removeCallbacksAndMessages(null); super.onDestroy() }
-
-              private fun open(url: String): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
-                  connectTimeout = 15000; readTimeout = 15000
-                  setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-              }
-
-              private fun load() {
-                  Thread {
-                      try {
-                          val text = open("https://raw.githubusercontent.com/__REPO__/HEAD/apps.json?t=" + System.currentTimeMillis())
-                              .inputStream.bufferedReader().readText()
-                          val list = JSONArray(text)
-                          ui.post {
-                              for (i in 0 until list.length()) {
-                                  val o = list.getJSONObject(i)
-                                  add(o.getString("name"), o.getString("url"))
-                              }
-                          }
-                      } catch (e: Exception) { ui.post { toast("Không tải được danh sách: " + e.message) } }
-                  }.start()
-              }
-
-              private fun add(name: String, url: String) {
-                  val b = Button(this).apply { text = "⬇ " + name; isAllCaps = false }
-                  b.setOnClickListener { b.isEnabled = false; b.text = "Đang lấy link..."; resolve(b, name, url) }
-                  box.addView(b, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (14 * resources.displayMetrics.density).toInt() })
-              }
-
-              private fun resolve(b: Button, name: String, url: String) {
-                  Thread {
-                      try {
-                          var direct = url
-                          if (Uri.parse(url).host?.endsWith("mediafire.com") == true) {
-                              val html = open(url).inputStream.bufferedReader().readText()
-                              val hidden = Regex("data-scrambled-url=\"([^\"]+)\"").find(html)
-                              direct = if (hidden != null) String(Base64.decode(hidden.groupValues[1], Base64.DEFAULT))
-                                  else Regex("href=\"(https://download[^\"]+)\"").find(html)!!.groupValues[1]
-                          }
-                          require(direct.startsWith("https://"))
-                          ui.post { download(b, name, direct) }
-                      } catch (e: Exception) {
-                          ui.post {
-                              reset(b, name)
-                              toast("Không lấy được link, mở bằng trình duyệt")
-                              startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                          }
-                      }
-                  }.start()
-              }
-
-              private fun download(b: Button, name: String, url: String) {
-                  val manager = getSystemService(DownloadManager::class.java)
-                  val fileName = "app_" + System.currentTimeMillis() + ".apk"
-                  val id = manager.enqueue(DownloadManager.Request(Uri.parse(url)).setTitle(name)
-                      .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, fileName))
-                  fun poll() {
-                      manager.query(DownloadManager.Query().setFilterById(id)).use { c ->
-                          if (!c.moveToFirst()) { reset(b, name); return }
-                          fun value(col: String) = c.getLong(c.getColumnIndexOrThrow(col))
-                          when (value(DownloadManager.COLUMN_STATUS).toInt()) {
-                              DownloadManager.STATUS_SUCCESSFUL -> {
-                                  reset(b, name)
-                                  ask(name, id, File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), fileName))
-                              }
-                              DownloadManager.STATUS_FAILED -> { reset(b, name); toast("Tải thất bại") }
-                              else -> {
-                                  val total = value(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
-                                  val done = value(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
-                                  b.text = if (total > 0) "Đang tải " + (done * 100 / total) + "%" else "Đang tải..."
-                                  ui.postDelayed({ poll() }, 500)
-                              }
-                          }
-                      }
+          @Composable
+          fun GlassDemo() {
+              val glass = rememberGlassState()
+              val style = TextStyle(color = if (isSystemInDarkTheme()) Color.White else Color(0xFF111111), fontSize = 17.sp)
+              Box(Modifier.fillMaxSize()) {
+                  Box(Modifier.fillMaxSize().glassSource(glass).background(
+                      Brush.linearGradient(listOf(Color(0xFF6C4EFF), Color(0xFF16B6E6), Color(0xFFFF5FA2)))))
+                  Column(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp),
+                      verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                      for (name in listOf("Discord (clone)", "Zalo (clone)"))
+                          Box(Modifier.fillMaxWidth().height(110.dp).liquidGlass(glass).padding(20.dp)) { BasicText(name, style = style) }
+                      Box(Modifier.liquidGlass(glass, cornerRadius = 50.dp).clickable { }.padding(28.dp, 14.dp)) {
+                          BasicText("Thêm app", style = style) }
                   }
-                  poll()
+                  Row(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(16.dp).fillMaxWidth()
+                      .liquidGlass(glass, cornerRadius = 40.dp).padding(18.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                      listOf("Trang chủ", "Tải app", "Cài đặt").forEach { BasicText(it, style = style) }
+                  }
               }
-
-              private fun ask(name: String, id: Long, file: File) {
-                  if (isFinishing) return
-                  AlertDialog.Builder(this).setTitle("Đã tải " + name)
-                      .setPositiveButton("Cài vào máy") { _, _ ->
-                          val uri = getSystemService(DownloadManager::class.java).getUriForDownloadedFile(id)
-                          startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                              .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                      }
-                      .setNegativeButton("Cài vào clone") { _, _ ->
-                          toast("Đang cài vào clone...")
-                          Thread {
-                              val r = BlackBoxCore.get().installPackageAsUser(file, 0)
-                              ui.post { toast(if (r.success) "Đã cài, mở lại màn hình chính" else "Lỗi: " + r.msg) }
-                          }.start()
-                      }.show()
-              }
-
-              private fun reset(b: Button, name: String) { b.isEnabled = true; b.text = "⬇ " + name }
-              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
           }
-          """
-          open('app/src/main/java/hub/dl/DownloadActivity.kt', 'w', encoding='utf-8').write(
-              kt.replace('__REPO__', os.environ.get('GITHUB_REPOSITORY', 'owner/repo')))
-          man = 'app/src/main/AndroidManifest.xml'
-          sub(man, '<application', '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <uses-permission android:name="android.permission.INTERNET" />\n    <application')
-          sub(man, '</application>', '<activity android:name="hub.dl.DownloadActivity" android:exported="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />\n    </application>')
-          sub(menu, '</menu>', '<item android:id="@+id/main_dl" android:title="Tải ứng dụng" app:showAsAction="never" />\n</menu>')
-          sub(main, 'R.id.main_setting -> {', 'R.id.main_dl -> startActivity(Intent(this, hub.dl.DownloadActivity::class.java))\n                R.id.main_setting -> {')
-          # Ky bang khoa co dinh de cai de duoc
-          open('app/build.gradle', 'a').write('\nandroid.signingConfigs.debug.storeFile = file(System.getenv("HUB_KS"))\n')
-          # Giot kinh khi cham
-          sub('app/src/main/java/hub/fx/HubFx.kt', 'paint.style = Paint.Style.STROKE', """paint.style = Paint.Style.FILL
-                      paint.color = -1
-                      paint.alpha = alpha / 3
-                      canvas.drawCircle(b.x, b.y, (24 + 16 * p) * d, paint)
-                      paint.style = Paint.Style.STROKE""")
-          PY
-          pip install --break-system-packages pillow
-          python3 patch.py
-      - run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null || true
-      - run: chmod +x gradlew && ./gradlew :app:assembleDebug --stacktrace
-      - run: mv app/build/outputs/apk/debug/*.apk HUBVN-Clone.apk
+          HUBEOF
+      - run: gradle :app:assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
-        with:
-          name: HUBVN-Clone
-          path: HUBVN-Clone.apk
-      - name: Dang APK tai truc tiep (khong can giai nen)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "v${{ github.run_number }}-${{ github.run_attempt }}" HUBVN-Clone.apk --repo "$GITHUB_REPOSITORY" --title "HUBVN Clone ${{ github.run_number }}" --notes "Ban build tu dong"
+        with: { name: GlassDemo, path: app/build/outputs/apk/debug/app-debug.apk }
