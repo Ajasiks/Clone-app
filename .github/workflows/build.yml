@@ -272,7 +272,7 @@ jobs:
               private fun add(name: String, url: String) {
                   val b = Button(this).apply { text = "⬇ " + name; isAllCaps = false }
                   b.setOnClickListener { b.isEnabled = false; b.text = "Đang lấy link..."; resolve(b, name, url) }
-                  box.addView(b)
+                  box.addView(b, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (14 * resources.displayMetrics.density).toInt() })
               }
 
               private fun resolve(b: Button, name: String, url: String) {
