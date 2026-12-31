@@ -10,13 +10,16 @@ jobs:
           ref: 89b59836c66f173756a4ae258cf379a957649820
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '21' }
-      - name: Patch (chan gui log, bat buoc quyen file)
+      - name: Giu khoa ky de cap nhat khong phai go app
+        uses: actions/cache@v4
+        with: { path: ~/.android/debug.keystore, key: debug-keystore-v1 }
+      - name: Patch
         run: |
           cat > patch.py <<'PY'
           def sub(path, old, new):
               s = open(path, encoding='utf-8').read()
               assert old in s, f'Khong tim thay {old!r} trong {path}'
-              open(path, 'w', encoding='utf-8').write(s.replace(old, new))
+              open(path, 'w', encoding='utf-8').write(s.replace(old, new, 1))
           core = 'Bcore/src/main/java/top/niunaijun/blackbox/'
           sub(core + 'app/configuration/ClientConfiguration.java', '"-1003719573856"', '""')
           sub(core + 'utils/LogSender.java',
@@ -26,11 +29,87 @@ jobs:
           sub(main, 'negativeButton(text = "Later") { Log.w(TAG, "User postponed storage permission") }', '')
           sub(main, 'Log.w(TAG, "Storage permission still not granted")', 'showStoragePermissionDialog()')
           sub(main, '"Storage Permission Required"', '"Cần quyền truy cập file"')
+          # 1 APK duy nhat
+          sub('app/build.gradle', 'enable true', 'enable false')
+          # An Fake Location, Open Source, Telegram; them nut doi ngon ngu
+          menu = 'app/src/main/res/menu/menu_main.xml'
+          for i in ['fake_location', 'main_git', 'main_tg']:
+              sub(menu, f'android:id="@+id/{i}"', f'android:id="@+id/{i}" android:visible="false"')
+          sub(menu, '</menu>', '<item android:id="@+id/main_lang" android:title="Tiếng Việt / English" app:showAsAction="never" />\n</menu>')
+          sub(main, 'R.id.main_git -> {', """R.id.main_lang -> {
+                              val vi = resources.configuration.locales[0].language == "vi"
+                              androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(
+                                  androidx.core.os.LocaleListCompat.forLanguageTags(if (vi) "en" else "vi"))
+                          }
+                          R.id.main_git -> {""")
+          sub('app/src/main/AndroidManifest.xml', '</application>',
+              '<service android:name="androidx.appcompat.app.AppLocalesMetadataHolderService" android:enabled="false" android:exported="false"><meta-data android:name="autoStoreLocales" android:value="true" /></service>\n    </application>')
+          vi = dict(choose="Chọn", choose_app="Chọn ứng dụng", installed_app="Ứng dụng đã cài", empty_empty="Trống",
+            filter="Lọc", setting="Cài đặt", permission_setting="Cài đặt", userRemark="Tên người dùng", done="Xong", cancel="Hủy",
+            app_stop="Dừng chạy", app_stop_hint="Buộc dừng %s?", is_stop="Đã dừng %s", app_clear="Xóa dữ liệu",
+            app_clear_hint="Xóa dữ liệu của %s?", app_remove="Gỡ ứng dụng", app_shortcut="Tạo lối tắt",
+            shortcut_name="Tên lối tắt", install_success="Cài thành công", install_fail="Cài thất bại: %s",
+            install_fail_no_msg="Cài thất bại", uninstall_success="Gỡ thành công", uninstall_fail="Gỡ thất bại",
+            uninstall_app="Gỡ ứng dụng", uninstall_app_hint="Gỡ %s? Dữ liệu liên quan sẽ bị xóa.",
+            remove_success="Đã xóa", clear_success="Đã xóa dữ liệu", start_fail="Mở thất bại", other="Khác",
+            use_vpn_network="Dùng mạng VPN", disable_flag_secure="Cho phép chụp màn hình",
+            gms_manager="Quản lý GMS", enable_gms="Bật dịch vụ", disable_gms="Tắt dịch vụ")
+          import os
+          os.makedirs('app/src/main/res/values-vi', exist_ok=True)
+          open('app/src/main/res/values-vi/strings.xml', 'w', encoding='utf-8').write('<resources>\n' +
+              ''.join(f'<string name="{k}">{v}</string>\n' for k, v in vi.items()) + '</resources>\n')
+          # Ten va icon HUBVN Clone
+          import glob, os, re
+          from PIL import Image, ImageDraw
+          res = 'app/src/main/res/'
+          for p in glob.glob(res + 'values*/strings.xml'):
+              s = open(p, encoding='utf-8').read().replace('BlackBox', 'HUBVN Clone')
+              s = re.sub(r'(<string name="app_name"[^>]*>)[^<]*<', r'\1HUBVN Clone<', s)
+              open(p, 'w', encoding='utf-8').write(s)
+          S = 2048
+          g = Image.new('RGB', (1, S))
+          for i in range(S):
+              g.putpixel((0, i), tuple(int(a + (b - a) * i / S) for a, b in zip((108, 78, 255), (22, 182, 230))))
+          bg = g.resize((S, S)).convert('RGBA')
+          fg = Image.new('RGBA', (S, S))
+          ImageDraw.Draw(fg).rounded_rectangle((440, 440, 1330, 1330), 210, fill=(255, 255, 255, 120))
+          top = Image.new('RGBA', (S, S))
+          d = ImageDraw.Draw(top)
+          d.rounded_rectangle((720, 720, 1610, 1610), 210, fill='white')
+          d.rounded_rectangle((1110, 940, 1220, 1390), 55, fill=(72, 100, 240))
+          d.rounded_rectangle((940, 1110, 1390, 1220), 55, fill=(72, 100, 240))
+          fg.alpha_composite(top)
+          full = Image.alpha_composite(bg, fg)
+          mask = Image.new('L', (S, S))
+          ImageDraw.Draw(mask).rounded_rectangle((0, 0, S - 1, S - 1), 460, fill=255)
+          full.putalpha(mask)
+          def save(img, folder, name, size):
+              os.makedirs(res + folder, exist_ok=True)
+              img.resize((size, size), Image.LANCZOS).save(res + folder + '/' + name)
+          save(full, 'mipmap-xxxhdpi', 'hub_icon.png', 192)
+          save(bg, 'drawable-nodpi', 'hub_bg.png', 432)
+          save(fg, 'drawable-nodpi', 'hub_fg.png', 432)
+          os.makedirs(res + 'mipmap-anydpi-v26', exist_ok=True)
+          open(res + 'mipmap-anydpi-v26/hub_icon.xml', 'w').write(
+              '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">'
+              '<background android:drawable="@drawable/hub_bg"/><foreground android:drawable="@drawable/hub_fg"/></adaptive-icon>')
+          for p in glob.glob(res + '**/*.xml', recursive=True) + ['app/src/main/AndroidManifest.xml']:
+              s = open(p, encoding='utf-8').read()
+              n = re.sub(r'@mipmap/ic_launcher(_round)?(?![\w])', '@mipmap/hub_icon', s)
+              if n != s:
+                  open(p, 'w', encoding='utf-8').write(n)
+          # man hinh cho can anh bitmap, khong dung icon adaptive
+          save(full, 'drawable-nodpi', 'hub_splash.png', 288)
+          p = res + 'drawable/splash.xml'
+          s = open(p).read().replace('@mipmap/hub_icon', '@drawable/hub_splash')
+          open(p, 'w').write(s)
           PY
+          pip install --break-system-packages pillow
           python3 patch.py
       - run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null || true
       - run: chmod +x gradlew && ./gradlew :app:assembleDebug --stacktrace
+      - run: mv app/build/outputs/apk/debug/*.apk HUBVN-Clone.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: clone-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: HUBVN-Clone
+          path: HUBVN-Clone.apk
