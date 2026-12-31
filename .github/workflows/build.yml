@@ -3,6 +3,8 @@ on: [push, workflow_dispatch]
 jobs:
   apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -236,9 +238,8 @@ jobs:
                           v.background = InsetDrawable(g, (6 * d).toInt(), (4 * d).toInt(), (6 * d).toInt(), (4 * d).toInt())
                       }
                       v is FloatingActionButton -> {
-                          v.backgroundTintList = ColorStateList.valueOf(0xB36C4EFF.toInt())
+                          v.backgroundTintList = ColorStateList.valueOf(0xFF6C4EFF.toInt())
                           v.imageTintList = ColorStateList.valueOf(-1)
-                          v.compatElevation = 0f
                       }
                       v is AppBarLayout -> {
                           v.setBackgroundColor(0)
@@ -261,6 +262,22 @@ jobs:
                       paint.alpha = alpha
                       canvas.drawCircle(b.x - 9 * d, b.y - 9 * d, 5 * d * (1 - p), paint)
                       paint.style = Paint.Style.STROKE""")
+          # Nut + luon hien (truoc day vuot len la an)
+          s = open(main, encoding='utf-8').read()
+          s, n = re.subn(r'if \(show\) \{\s*viewBinding\.fab\.animate\(\).*?\} else \{.*?\n            \}',
+              'viewBinding.fab.show()\n            viewBinding.fab.translationY = 0f\n            viewBinding.fab.alpha = 1f', s, flags=re.S)
+          assert n == 1
+          # Xoa han 3 muc menu khong dung
+          s, n = re.subn(r'\n\s*R\.id\.(main_git|main_tg|fake_location) -> \{.*?startActivity\(intent\)\n\s*\}', '', s, flags=re.S)
+          assert n == 3
+          open(main, 'w', encoding='utf-8').write(s)
+          m = open(menu, encoding='utf-8').read()
+          m, n = re.subn(r'<item[^>]*android:visible="false"[^>]*/>', '', m)
+          assert n == 3
+          open(menu, 'w', encoding='utf-8').write(m)
+          # Cho phep cua so bat len / chia man hinh doi kich thuoc
+          for p in ['app/src/main/AndroidManifest.xml', 'Bcore/src/main/AndroidManifest.xml']:
+              sub(p, '<application', '<application android:resizeableActivity="true"')
           PY
           pip install --break-system-packages pillow
           python3 patch.py
@@ -271,3 +288,7 @@ jobs:
         with:
           name: HUBVN-Clone
           path: HUBVN-Clone.apk
+      - name: Dang APK tai truc tiep (khong can giai nen)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ github.run_number }}-${{ github.run_attempt }}" HUBVN-Clone.apk --repo "$GITHUB_REPOSITORY" --title "HUBVN Clone ${{ github.run_number }}" --notes "Ban build tu dong"
