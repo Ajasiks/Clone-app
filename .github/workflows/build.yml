@@ -1,0 +1,36 @@
+name: build-clone
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ALEX5402/NewBlackbox
+          ref: 89b59836c66f173756a4ae258cf379a957649820
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - name: Patch (chan gui log, bat buoc quyen file)
+        run: |
+          cat > patch.py <<'PY'
+          def sub(path, old, new):
+              s = open(path, encoding='utf-8').read()
+              assert old in s, f'Khong tim thay {old!r} trong {path}'
+              open(path, 'w', encoding='utf-8').write(s.replace(old, new))
+          core = 'Bcore/src/main/java/top/niunaijun/blackbox/'
+          sub(core + 'app/configuration/ClientConfiguration.java', '"-1003719573856"', '""')
+          sub(core + 'utils/LogSender.java',
+              'public static String send(String chatId, File logFile, String caption) {',
+              'public static String send(String chatId, File logFile, String caption) {\n        if (true) return null;')
+          main = 'app/src/main/java/top/niunaijun/blackboxa/view/main/MainActivity.kt'
+          sub(main, 'negativeButton(text = "Later") { Log.w(TAG, "User postponed storage permission") }', '')
+          sub(main, 'Log.w(TAG, "Storage permission still not granted")', 'showStoragePermissionDialog()')
+          sub(main, '"Storage Permission Required"', '"Cần quyền truy cập file"')
+          PY
+          python3 patch.py
+      - run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null || true
+      - run: chmod +x gradlew && ./gradlew :app:assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clone-apk
+          path: app/build/outputs/apk/debug/*.apk
