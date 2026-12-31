@@ -103,6 +103,164 @@ jobs:
           p = res + 'drawable/splash.xml'
           s = open(p).read().replace('@mipmap/hub_icon', '@drawable/hub_splash')
           open(p, 'w').write(s)
+          # Hieu ung bam (chi trong man hinh cua HUBVN Clone, khong dung vao app clone)
+          os.makedirs('app/src/main/java/hub/fx', exist_ok=True)
+          open('app/src/main/java/hub/fx/HubFx.kt', 'w', encoding='utf-8').write("""package hub.fx
+
+          import android.app.Activity
+          import android.app.Application
+          import android.content.Context
+          import android.graphics.*
+          import android.os.Bundle
+          import android.os.SystemClock
+          import android.view.*
+          import kotlin.math.cos
+          import kotlin.math.sin
+          import kotlin.random.Random
+
+          object HubFx {
+              fun on(c: Context) = c.getSharedPreferences("hubfx", 0).getBoolean("on", true)
+              fun toggle(c: Context) = c.getSharedPreferences("hubfx", 0).edit().putBoolean("on", !on(c)).apply()
+
+              fun install(app: Application) = app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+                  override fun onActivityResumed(a: Activity) {
+                      if (!a.javaClass.name.startsWith("top.niunaijun.blackboxa.view")) return
+                      val old = a.window.callback ?: return
+                      if (old is Touch) return
+                      val decor = a.window.decorView as ViewGroup
+                      val fx = FxView(a)
+                      fx.elevation = 1000f
+                      fx.outlineProvider = null
+                      decor.addView(fx, ViewGroup.LayoutParams(-1, -1))
+                      a.window.callback = Touch(old, fx)
+                  }
+                  override fun onActivityCreated(a: Activity, b: Bundle?) {}
+                  override fun onActivityStarted(a: Activity) {}
+                  override fun onActivityPaused(a: Activity) {}
+                  override fun onActivityStopped(a: Activity) {}
+                  override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
+                  override fun onActivityDestroyed(a: Activity) {}
+              })
+          }
+
+          class Touch(private val old: Window.Callback, private val fx: FxView) : Window.Callback by old {
+              override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+                  if (e.actionMasked == MotionEvent.ACTION_DOWN && HubFx.on(fx.context)) {
+                      fx.burst(e.x, e.y)
+                      fx.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                      fx.playSoundEffect(SoundEffectConstants.CLICK)
+                  }
+                  return old.dispatchTouchEvent(e)
+              }
+          }
+
+          class FxView(c: Context) : View(c) {
+              private class Burst(val x: Float, val y: Float, val t: Long, val seed: Int)
+              private val list = ArrayList<Burst>()
+              private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val colors = intArrayOf(0xFF6C4EFF.toInt(), 0xFF16B6E6.toInt(), 0xFFFF5FA2.toInt(), 0xFFFFC93C.toInt())
+
+              fun burst(x: Float, y: Float) {
+                  list.add(Burst(x, y, SystemClock.uptimeMillis(), Random.nextInt()))
+                  invalidate()
+              }
+
+              override fun onDraw(canvas: Canvas) {
+                  val now = SystemClock.uptimeMillis()
+                  val d = resources.displayMetrics.density
+                  list.removeAll { now - it.t > 450 }
+                  for (b in list) {
+                      val p = (now - b.t) / 450f
+                      val alpha = (255 * (1 - p)).toInt()
+                      paint.style = Paint.Style.STROKE
+                      paint.strokeWidth = 3 * d
+                      paint.color = colors[0]
+                      paint.alpha = alpha
+                      canvas.drawCircle(b.x, b.y, 45 * d * p, paint)
+                      paint.style = Paint.Style.FILL
+                      val r = Random(b.seed)
+                      for (i in 0 until 12) {
+                          val angle = i * 0.5236f + r.nextFloat() * 0.4f
+                          val dist = (30 + r.nextInt(40)) * d * p
+                          paint.color = colors[i % 4]
+                          paint.alpha = alpha
+                          canvas.drawCircle(b.x + cos(angle) * dist, b.y + sin(angle) * dist, 4 * d * (1 - p), paint)
+                      }
+                  }
+                  if (list.isNotEmpty()) postInvalidateOnAnimation()
+              }
+          }
+          """)
+          sub('app/src/main/java/top/niunaijun/blackboxa/app/App.kt', 'super.onCreate()', 'super.onCreate()\n            hub.fx.HubFx.install(this)')
+          sub(menu, '</menu>', '<item android:id="@+id/main_fx" android:title="Bật/Tắt hiệu ứng" app:showAsAction="never" />\n</menu>')
+          sub(main, 'R.id.main_git -> {', 'R.id.main_fx -> hub.fx.HubFx.toggle(this)\n                R.id.main_git -> {')
+          # Giao dien kieu kinh
+          open('app/src/main/java/hub/fx/Glass.kt', 'w', encoding='utf-8').write("""package hub.fx
+
+          import android.app.Activity
+          import android.content.res.ColorStateList
+          import android.content.res.Configuration
+          import android.graphics.drawable.ColorDrawable
+          import android.graphics.drawable.GradientDrawable
+          import android.graphics.drawable.InsetDrawable
+          import android.view.View
+          import android.view.ViewGroup
+          import android.view.animation.OvershootInterpolator
+          import androidx.appcompat.widget.Toolbar
+          import com.google.android.material.appbar.AppBarLayout
+          import com.google.android.material.floatingactionbutton.FloatingActionButton
+
+          object Glass {
+              fun apply(a: Activity) {
+                  val root = a.findViewById<ViewGroup>(android.R.id.content) ?: return
+                  val night = a.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+                  val colors = if (night) intArrayOf(0xFF1B1446.toInt(), 0xFF0B2C40.toInt(), 0xFF2E1238.toInt())
+                      else intArrayOf(0xFFE4DEFF.toInt(), 0xFFD3F3FC.toInt(), 0xFFFFE1EF.toInt())
+                  root.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colors)
+                  a.window.statusBarColor = 0xFF4B3AA8.toInt()
+                  root.post { walk(root) }
+                  root.postDelayed({ walk(root) }, 400)
+                  root.scaleX = 0.94f
+                  root.scaleY = 0.94f
+                  root.animate().scaleX(1f).scaleY(1f).setDuration(450).setInterpolator(OvershootInterpolator()).start()
+              }
+
+              private fun walk(v: View) {
+                  val d = v.resources.displayMetrics.density
+                  when {
+                      v is Toolbar -> {
+                          val g = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                              intArrayOf(0xCC6C4EFF.toInt(), 0xB316B6E6.toInt()))
+                          g.cornerRadius = 28 * d
+                          g.setStroke(d.toInt().coerceAtLeast(1), 0x99FFFFFF.toInt())
+                          v.background = InsetDrawable(g, (6 * d).toInt(), (4 * d).toInt(), (6 * d).toInt(), (4 * d).toInt())
+                      }
+                      v is FloatingActionButton -> {
+                          v.backgroundTintList = ColorStateList.valueOf(0xB36C4EFF.toInt())
+                          v.imageTintList = ColorStateList.valueOf(-1)
+                          v.compatElevation = 0f
+                      }
+                      v is AppBarLayout -> {
+                          v.setBackgroundColor(0)
+                          v.elevation = 0f
+                          v.stateListAnimator = null
+                      }
+                      v.background is ColorDrawable -> v.setBackgroundColor(0)
+                  }
+                  if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+              }
+          }
+          """)
+          fx = 'app/src/main/java/hub/fx/HubFx.kt'
+          sub(fx, 'val old = a.window.callback ?: return', 'val old = a.window.callback ?: return\n            if (old !is Touch && HubFx.on(a)) Glass.apply(a)')
+          # giot kinh tai diem cham
+          sub(fx, 'paint.style = Paint.Style.STROKE', """paint.style = Paint.Style.FILL
+                      paint.color = -1
+                      paint.alpha = alpha / 3
+                      canvas.drawCircle(b.x, b.y, (24 + 16 * p) * d, paint)
+                      paint.alpha = alpha
+                      canvas.drawCircle(b.x - 9 * d, b.y - 9 * d, 5 * d * (1 - p), paint)
+                      paint.style = Paint.Style.STROKE""")
           PY
           pip install --break-system-packages pillow
           python3 patch.py
