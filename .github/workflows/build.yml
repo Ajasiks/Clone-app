@@ -12,9 +12,13 @@ jobs:
           ref: 89b59836c66f173756a4ae258cf379a957649820
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '21' }
-      - name: Giu khoa ky de cap nhat khong phai go app
-        uses: actions/cache@v4
-        with: { path: ~/.android/debug.keystore, key: debug-keystore-v1 }
+      - name: Lay khoa ky co dinh
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "Thieu secret KEYSTORE_B64"; exit 1; }
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/hub.p12"
+          echo "HUB_KS=$RUNNER_TEMP/hub.p12" >> "$GITHUB_ENV"
       - name: Patch
         run: |
           cat > patch.py <<'PY'
@@ -196,72 +200,6 @@ jobs:
           sub('app/src/main/java/top/niunaijun/blackboxa/app/App.kt', 'super.onCreate()', 'super.onCreate()\n            hub.fx.HubFx.install(this)')
           sub(menu, '</menu>', '<item android:id="@+id/main_fx" android:title="Bật/Tắt hiệu ứng" app:showAsAction="never" />\n</menu>')
           sub(main, 'R.id.main_git -> {', 'R.id.main_fx -> hub.fx.HubFx.toggle(this)\n                R.id.main_git -> {')
-          # Giao dien kieu kinh
-          open('app/src/main/java/hub/fx/Glass.kt', 'w', encoding='utf-8').write("""package hub.fx
-
-          import android.app.Activity
-          import android.content.res.ColorStateList
-          import android.content.res.Configuration
-          import android.graphics.drawable.ColorDrawable
-          import android.graphics.drawable.GradientDrawable
-          import android.graphics.drawable.InsetDrawable
-          import android.view.View
-          import android.view.ViewGroup
-          import android.view.animation.OvershootInterpolator
-          import androidx.appcompat.widget.Toolbar
-          import com.google.android.material.appbar.AppBarLayout
-          import com.google.android.material.floatingactionbutton.FloatingActionButton
-
-          object Glass {
-              fun apply(a: Activity) {
-                  val root = a.findViewById<ViewGroup>(android.R.id.content) ?: return
-                  val night = a.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-                  val colors = if (night) intArrayOf(0xFF1B1446.toInt(), 0xFF0B2C40.toInt(), 0xFF2E1238.toInt())
-                      else intArrayOf(0xFFE4DEFF.toInt(), 0xFFD3F3FC.toInt(), 0xFFFFE1EF.toInt())
-                  root.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colors)
-                  a.window.statusBarColor = 0xFF4B3AA8.toInt()
-                  root.post { walk(root) }
-                  root.postDelayed({ walk(root) }, 400)
-                  root.scaleX = 0.94f
-                  root.scaleY = 0.94f
-                  root.animate().scaleX(1f).scaleY(1f).setDuration(450).setInterpolator(OvershootInterpolator()).start()
-              }
-
-              private fun walk(v: View) {
-                  val d = v.resources.displayMetrics.density
-                  when {
-                      v is Toolbar -> {
-                          val g = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                              intArrayOf(0xCC6C4EFF.toInt(), 0xB316B6E6.toInt()))
-                          g.cornerRadius = 28 * d
-                          g.setStroke(d.toInt().coerceAtLeast(1), 0x99FFFFFF.toInt())
-                          v.background = InsetDrawable(g, (6 * d).toInt(), (4 * d).toInt(), (6 * d).toInt(), (4 * d).toInt())
-                      }
-                      v is FloatingActionButton -> {
-                          v.backgroundTintList = ColorStateList.valueOf(0xFF6C4EFF.toInt())
-                          v.imageTintList = ColorStateList.valueOf(-1)
-                      }
-                      v is AppBarLayout -> {
-                          v.setBackgroundColor(0)
-                          v.elevation = 0f
-                          v.stateListAnimator = null
-                      }
-                      v.background is ColorDrawable -> v.setBackgroundColor(0)
-                  }
-                  if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
-              }
-          }
-          """)
-          fx = 'app/src/main/java/hub/fx/HubFx.kt'
-          sub(fx, 'val old = a.window.callback ?: return', 'val old = a.window.callback ?: return\n            if (old !is Touch && HubFx.on(a)) Glass.apply(a)')
-          # giot kinh tai diem cham
-          sub(fx, 'paint.style = Paint.Style.STROKE', """paint.style = Paint.Style.FILL
-                      paint.color = -1
-                      paint.alpha = alpha / 3
-                      canvas.drawCircle(b.x, b.y, (24 + 16 * p) * d, paint)
-                      paint.alpha = alpha
-                      canvas.drawCircle(b.x - 9 * d, b.y - 9 * d, 5 * d * (1 - p), paint)
-                      paint.style = Paint.Style.STROKE""")
           # Nut + luon hien (truoc day vuot len la an)
           s = open(main, encoding='utf-8').read()
           s, n = re.subn(r'if \(show\) \{\s*viewBinding\.fab\.animate\(\).*?\} else \{.*?\n            \}',
@@ -278,6 +216,144 @@ jobs:
           # Cho phep cua so bat len / chia man hinh doi kich thuoc
           for p in ['app/src/main/AndroidManifest.xml', 'Bcore/src/main/AndroidManifest.xml']:
               sub(p, '<application', '<application android:resizeableActivity="true"')
+          # Man hinh tai ung dung (danh sach nam trong apps.json cua repo)
+          os.makedirs('app/src/main/java/hub/dl', exist_ok=True)
+          kt = r"""package hub.dl
+
+          import android.app.*
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.*
+          import android.util.Base64
+          import android.widget.*
+          import java.io.File
+          import java.net.HttpURLConnection
+          import java.net.URL
+          import org.json.JSONArray
+          import top.niunaijun.blackbox.BlackBoxCore
+
+          class DownloadActivity : Activity() {
+              private val ui = Handler(Looper.getMainLooper())
+              private lateinit var box: LinearLayout
+
+              override fun onCreate(state: Bundle?) {
+                  super.onCreate(state)
+                  box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 40, 40, 40) }
+                  setContentView(ScrollView(this).apply {
+                      fitsSystemWindows = true
+                      addView(box)
+                  })
+                  load()
+              }
+
+              override fun onDestroy() { ui.removeCallbacksAndMessages(null); super.onDestroy() }
+
+              private fun open(url: String): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
+                  connectTimeout = 15000; readTimeout = 15000
+                  setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+              }
+
+              private fun load() {
+                  Thread {
+                      try {
+                          val text = open("https://raw.githubusercontent.com/__REPO__/HEAD/apps.json?t=" + System.currentTimeMillis())
+                              .inputStream.bufferedReader().readText()
+                          val list = JSONArray(text)
+                          ui.post {
+                              for (i in 0 until list.length()) {
+                                  val o = list.getJSONObject(i)
+                                  add(o.getString("name"), o.getString("url"))
+                              }
+                          }
+                      } catch (e: Exception) { ui.post { toast("Không tải được danh sách: " + e.message) } }
+                  }.start()
+              }
+
+              private fun add(name: String, url: String) {
+                  val b = Button(this).apply { text = "⬇ " + name; isAllCaps = false }
+                  b.setOnClickListener { b.isEnabled = false; b.text = "Đang lấy link..."; resolve(b, name, url) }
+                  box.addView(b)
+              }
+
+              private fun resolve(b: Button, name: String, url: String) {
+                  Thread {
+                      try {
+                          var direct = url
+                          if (Uri.parse(url).host?.endsWith("mediafire.com") == true) {
+                              val html = open(url).inputStream.bufferedReader().readText()
+                              val hidden = Regex("data-scrambled-url=\"([^\"]+)\"").find(html)
+                              direct = if (hidden != null) String(Base64.decode(hidden.groupValues[1], Base64.DEFAULT))
+                                  else Regex("href=\"(https://download[^\"]+)\"").find(html)!!.groupValues[1]
+                          }
+                          require(direct.startsWith("https://"))
+                          ui.post { download(b, name, direct) }
+                      } catch (e: Exception) {
+                          ui.post {
+                              reset(b, name)
+                              toast("Không lấy được link, mở bằng trình duyệt")
+                              startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                          }
+                      }
+                  }.start()
+              }
+
+              private fun download(b: Button, name: String, url: String) {
+                  val manager = getSystemService(DownloadManager::class.java)
+                  val fileName = "app_" + System.currentTimeMillis() + ".apk"
+                  val id = manager.enqueue(DownloadManager.Request(Uri.parse(url)).setTitle(name)
+                      .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, fileName))
+                  fun poll() {
+                      manager.query(DownloadManager.Query().setFilterById(id)).use { c ->
+                          if (!c.moveToFirst()) { reset(b, name); return }
+                          fun value(col: String) = c.getLong(c.getColumnIndexOrThrow(col))
+                          when (value(DownloadManager.COLUMN_STATUS).toInt()) {
+                              DownloadManager.STATUS_SUCCESSFUL -> {
+                                  reset(b, name)
+                                  ask(name, id, File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), fileName))
+                              }
+                              DownloadManager.STATUS_FAILED -> { reset(b, name); toast("Tải thất bại") }
+                              else -> {
+                                  val total = value(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                                  val done = value(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                                  b.text = if (total > 0) "Đang tải " + (done * 100 / total) + "%" else "Đang tải..."
+                                  ui.postDelayed({ poll() }, 500)
+                              }
+                          }
+                      }
+                  }
+                  poll()
+              }
+
+              private fun ask(name: String, id: Long, file: File) {
+                  if (isFinishing) return
+                  AlertDialog.Builder(this).setTitle("Đã tải " + name)
+                      .setPositiveButton("Cài vào máy") { _, _ ->
+                          val uri = getSystemService(DownloadManager::class.java).getUriForDownloadedFile(id)
+                          startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                              .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                      }
+                      .setNegativeButton("Cài vào clone") { _, _ ->
+                          toast("Đang cài vào clone...")
+                          Thread {
+                              val r = BlackBoxCore.get().installPackageAsUser(file, 0)
+                              ui.post { toast(if (r.success) "Đã cài, mở lại màn hình chính" else "Lỗi: " + r.msg) }
+                          }.start()
+                      }.show()
+              }
+
+              private fun reset(b: Button, name: String) { b.isEnabled = true; b.text = "⬇ " + name }
+              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+          }
+          """
+          open('app/src/main/java/hub/dl/DownloadActivity.kt', 'w', encoding='utf-8').write(
+              kt.replace('__REPO__', os.environ.get('GITHUB_REPOSITORY', 'owner/repo')))
+          man = 'app/src/main/AndroidManifest.xml'
+          sub(man, '<application', '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <uses-permission android:name="android.permission.INTERNET" />\n    <application')
+          sub(man, '</application>', '<activity android:name="hub.dl.DownloadActivity" android:exported="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />\n    </application>')
+          sub(menu, '</menu>', '<item android:id="@+id/main_dl" android:title="Tải ứng dụng" app:showAsAction="never" />\n</menu>')
+          sub(main, 'R.id.main_setting -> {', 'R.id.main_dl -> startActivity(Intent(this, hub.dl.DownloadActivity::class.java))\n                R.id.main_setting -> {')
+          # Ky bang khoa co dinh de cai de duoc
+          open('app/build.gradle', 'a').write('\nandroid.signingConfigs.debug.storeFile = file(System.getenv("HUB_KS"))\n')
           PY
           pip install --break-system-packages pillow
           python3 patch.py
