@@ -1,5 +1,8 @@
 name: build-clone
-on: [push, workflow_dispatch]
+on:
+  push:
+    paths-ignore: [apps.json]
+  workflow_dispatch:
 jobs:
   apk:
     runs-on: ubuntu-latest
