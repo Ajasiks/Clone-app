@@ -423,6 +423,91 @@ jobs:
           sub(man, '</application>', '<activity android:name="hub.dl.DownloadActivity" android:exported="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />\n    </application>')
           sub(menu, '</menu>', '<item android:id="@+id/main_dl" android:title="Tải ứng dụng" app:showAsAction="never" />\n</menu>')
           sub(main, 'R.id.main_setting -> {', 'R.id.main_dl -> startActivity(Intent(this, hub.dl.DownloadActivity::class.java))\n                R.id.main_setting -> {')
+          # Bo muc Send Logs, them link Discord ngay duoi Cai dat
+          p = res + 'xml/setting.xml'
+          s, n = re.subn(r'\s*<Preference\s+android:key="send_logs"[^>]*/>', '', open(p, encoding='utf-8').read())
+          assert n == 1
+          open(p, 'w', encoding='utf-8').write(s)
+          m, n = re.subn(r'(<item[^>]*@\+id/main_setting"[^>]*/>)',
+              r'\1\n<item android:id="@+id/main_discord" android:title="@string/hub_discord" app:showAsAction="never" />',
+              open(menu, encoding='utf-8').read())
+          assert n == 1
+          open(menu, 'w', encoding='utf-8').write(m)
+          sub(main, 'R.id.main_setting -> {', 'R.id.main_discord -> startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://discord.gg/9776Z8UJMF")))\n                R.id.main_setting -> {')
+          # Mau nhe cho menu 3 cham, cong tac va tieu de trong Cai dat
+          open(res + 'values/hub_menu.xml', 'w').write("""<resources>
+          <string name="hub_discord"><font color="#5865F2"><b>Server Discord</b></font></string>
+          <style name="HubPopup" parent="ThemeOverlay.MaterialComponents.Light">
+              <item name="actionOverflowMenuStyle">@style/HubMenu</item>
+              <item name="android:textColorPrimary">#3D2E8C</item>
+          </style>
+          <style name="HubMenu" parent="Widget.MaterialComponents.PopupMenu.Overflow">
+              <item name="android:popupBackground">@drawable/hub_menu_bg</item>
+          </style>
+          </resources>""")
+          open(res + 'drawable/hub_menu_bg.xml', 'w').write(
+              '<shape xmlns:android="http://schemas.android.com/apk/res/android">'
+              '<gradient android:angle="315" android:startColor="#EFEAFF" android:centerColor="#FCFCFF" android:endColor="#E2F5FD"/>'
+              '<corners android:radius="18dp"/><stroke android:width="1dp" android:color="#D5CCFF"/></shape>')
+          sub(res + 'layout/view_toolbar.xml', 'android:theme="@style/ToolBarColorStyle"',
+              'android:theme="@style/ToolBarColorStyle"\n        app:popupTheme="@style/HubPopup"')
+          sub(res + 'values/themes.xml', '<item name="colorSecondary">@color/primary_light</item>',
+              '<item name="colorSecondary">#6C4EFF</item>')
+          # Cua so noi: giao dien tu thu/phong theo kich thuoc cua so
+          deleg = core + 'fake/delegate/'
+          open(deleg + 'FitWindow.java', 'w', encoding='utf-8').write(r"""package top.niunaijun.blackbox.fake.delegate;
+
+          import android.app.Activity;
+          import android.graphics.Point;
+          import android.os.Build;
+          import android.view.View;
+          import android.view.ViewGroup;
+
+          import top.niunaijun.blackbox.BlackBoxCore;
+
+          /** Trong cua so: ve o co toan man hinh roi thu/phong ca khung theo cua so. */
+          final class FitWindow {
+              static void attach(final Activity a) {
+                  if (Build.VERSION.SDK_INT < 24 || a.getPackageName().equals(BlackBoxCore.getHostPkg())) return;
+                  final View decor = a.getWindow().getDecorView();
+                  decor.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> decor.post(() -> fit(a)));
+              }
+
+              private static void fit(Activity a) {
+                  View c = a.findViewById(android.R.id.content);
+                  if (c == null || !(c.getParent() instanceof View)) return;
+                  View parent = (View) c.getParent();
+                  int w = ViewGroup.LayoutParams.MATCH_PARENT, h = w;
+                  float scale = 1f, x = 0f, y = 0f;
+                  int pw = parent.getWidth(), ph = parent.getHeight();
+                  if (a.isInMultiWindowMode() && pw > 0 && ph > 0) {
+                      Point real = new Point();
+                      a.getWindowManager().getDefaultDisplay().getRealSize(real);
+                      int big = Math.max(real.x, real.y), small = Math.min(real.x, real.y);
+                      w = pw > ph ? big : small;
+                      h = pw > ph ? small : big;
+                      scale = Math.min((float) pw / w, (float) ph / h);
+                      x = (pw - w * scale) / 2;
+                      y = (ph - h * scale) / 2;
+                  }
+                  ViewGroup.LayoutParams lp = c.getLayoutParams();
+                  if (lp.width != w || lp.height != h) {
+                      lp.width = w;
+                      lp.height = h;
+                      c.setLayoutParams(lp);
+                  }
+                  c.setPivotX(0);
+                  c.setPivotY(0);
+                  c.setScaleX(scale);
+                  c.setScaleY(scale);
+                  c.setTranslationX(x);
+                  c.setTranslationY(y);
+              }
+          }
+          """)
+          for args in ['activity, icicle, persistentState', 'activity, icicle']:
+              sub(deleg + 'AppInstrumentation.java', f'super.callActivityOnCreate({args});',
+                  f'super.callActivityOnCreate({args});\n        FitWindow.attach(activity);')
           # Ky bang khoa co dinh de cai de duoc
           open('app/build.gradle', 'a').write('\nandroid.signingConfigs.debug.storeFile = file(System.getenv("HUB_KS"))\n')
           # Giot kinh khi cham
@@ -471,6 +556,7 @@ jobs:
                           v.setTitleTextColor(INK)
                           v.setSubtitleTextColor(INK)
                           v.overflowIcon?.mutate()?.setTint(INK)
+                          v.navigationIcon?.mutate()?.setTint(INK)
                       }
                       v is FloatingActionButton -> {
                           v.backgroundTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
@@ -488,7 +574,7 @@ jobs:
           }
           """)
           sub('app/src/main/java/hub/fx/HubFx.kt', 'val old = a.window.callback ?: return',
-              'if (a.javaClass.simpleName == "MainActivity") Glass.apply(a)\n            val old = a.window.callback ?: return')
+              'if (a.javaClass.simpleName in listOf("MainActivity", "SettingActivity")) Glass.apply(a)\n            val old = a.window.callback ?: return')
           # 1 trang duy nhat, 1 app clone duoc nhieu ban
           os.makedirs('app/src/main/java/hub/home', exist_ok=True)
           open('app/src/main/java/hub/home/HubHome.kt', 'w', encoding='utf-8').write(r"""package hub.home
