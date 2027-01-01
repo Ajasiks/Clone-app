@@ -303,6 +303,7 @@ jobs:
                       fitsSystemWindows = true
                       addView(box)
                   })
+                  if (intent.component?.className?.endsWith("DownloadLauncher") == true) intent.removeExtra("update")
                   val update = intent.getStringExtra("update")
                   if (update == null) load()
                   else {
@@ -461,6 +462,7 @@ jobs:
           man = 'app/src/main/AndroidManifest.xml'
           sub(man, '<application', '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <uses-permission android:name="android.permission.INTERNET" />\n    <application')
           sub(man, '</application>', '<activity android:name="hub.dl.DownloadActivity" android:exported="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />\n    </application>')
+          sub(man, '</application>', '<activity-alias android:name="hub.dl.DownloadLauncher" android:targetActivity="hub.dl.DownloadActivity" android:exported="true" android:label="HUBVN Tải App" android:icon="@mipmap/hub_icon"><intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter></activity-alias>\n    </application>')
           sub(menu, '</menu>', '<item android:id="@+id/main_dl" android:title="Tải ứng dụng" app:showAsAction="never" />\n</menu>')
           sub(main, 'R.id.main_setting -> {', 'R.id.main_dl -> startActivity(Intent(this, hub.dl.DownloadActivity::class.java))\n                R.id.main_setting -> {')
           # Bo muc Send Logs, them link Discord ngay duoi Cai dat
