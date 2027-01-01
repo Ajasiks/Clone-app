@@ -334,11 +334,40 @@ jobs:
                   }.start()
               }
 
+              // Moi link 1 file co dinh, tai roi thi khong tai lai
+              private fun file(key: String) = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), key)
+              private fun saved(key: String) = getSharedPreferences("hubdl", 0).getLong(key, -1L)
+              private fun status(id: Long) = getSystemService(DownloadManager::class.java)
+                  .query(DownloadManager.Query().setFilterById(id))
+                  .use { c -> if (c.moveToFirst()) c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) else -1 }
+              private fun ready(key: String) = status(saved(key)) == DownloadManager.STATUS_SUCCESSFUL && file(key).exists()
+
               private fun add(name: String, url: String) {
-                  val b = Button(this).apply { text = "⬇ " + name; isAllCaps = false }
-                  b.setOnClickListener { b.isEnabled = false; b.text = "Đang lấy link..."; resolve(b, name, url) }
+                  val key = "app_" + Integer.toHexString(url.hashCode()) + ".apk"
+                  val b = Button(this).apply { tag = key; isAllCaps = false }
+                  reset(b, name)
+                  b.setOnClickListener {
+                      val id = saved(key)
+                      if (ready(key)) ask(name, id, file(key))
+                      else {
+                          b.isEnabled = false
+                          val running = listOf(DownloadManager.STATUS_PENDING, DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PAUSED)
+                          if (status(id) in running) poll(b, name, id, key)
+                          else { b.text = "Đang lấy link..."; resolve(b, name, url) }
+                      }
+                  }
+                  b.setOnLongClickListener {
+                      if (ready(key)) AlertDialog.Builder(this).setTitle("Xóa file đã tải?").setMessage(name)
+                          .setPositiveButton("Xóa") { _, _ ->
+                              getSystemService(DownloadManager::class.java).remove(saved(key))
+                              file(key).delete()
+                              reset(b, name)
+                          }.setNegativeButton("Hủy", null).show()
+                      true
+                  }
                   box.addView(b, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = (14 * resources.displayMetrics.density).toInt() })
               }
+
 
               private fun resolve(b: Button, name: String, url: String) {
                   Thread {
@@ -364,30 +393,35 @@ jobs:
 
               private fun download(b: Button, name: String, url: String) {
                   val manager = getSystemService(DownloadManager::class.java)
-                  val fileName = "app_" + System.currentTimeMillis() + ".apk"
+                  val key = b.tag as String
+                  manager.remove(saved(key))
+                  file(key).delete()
                   val id = manager.enqueue(DownloadManager.Request(Uri.parse(url)).setTitle(name)
-                      .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, fileName))
-                  fun poll() {
-                      manager.query(DownloadManager.Query().setFilterById(id)).use { c ->
-                          if (!c.moveToFirst()) { reset(b, name); return }
-                          fun value(col: String) = c.getLong(c.getColumnIndexOrThrow(col))
-                          when (value(DownloadManager.COLUMN_STATUS).toInt()) {
-                              DownloadManager.STATUS_SUCCESSFUL -> {
-                                  reset(b, name)
-                                  ask(name, id, File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), fileName))
-                              }
-                              DownloadManager.STATUS_FAILED -> { reset(b, name); toast("Tải thất bại") }
-                              else -> {
-                                  val total = value(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
-                                  val done = value(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
-                                  b.text = if (total > 0) "Đang tải " + (done * 100 / total) + "%" else "Đang tải..."
-                                  ui.postDelayed({ poll() }, 500)
-                              }
+                      .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, key))
+                  getSharedPreferences("hubdl", 0).edit().putLong(key, id).apply()
+                  poll(b, name, id, key)
+              }
+
+              private fun poll(b: Button, name: String, id: Long, key: String) {
+                  getSystemService(DownloadManager::class.java).query(DownloadManager.Query().setFilterById(id)).use { c ->
+                      if (!c.moveToFirst()) { reset(b, name); return }
+                      fun value(col: String) = c.getLong(c.getColumnIndexOrThrow(col))
+                      when (value(DownloadManager.COLUMN_STATUS).toInt()) {
+                          DownloadManager.STATUS_SUCCESSFUL -> {
+                              reset(b, name)
+                              ask(name, id, file(key))
+                          }
+                          DownloadManager.STATUS_FAILED -> { reset(b, name); toast("Tải thất bại") }
+                          else -> {
+                              val total = value(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                              val done = value(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                              b.text = if (total > 0) "Đang tải " + (done * 100 / total) + "%" else "Đang tải..."
+                              ui.postDelayed({ poll(b, name, id, key) }, 500)
                           }
                       }
                   }
-                  poll()
               }
+
 
               private fun ask(name: String, id: Long, file: File) {
                   if (isFinishing) return
@@ -413,7 +447,10 @@ jobs:
                       .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
               }
 
-              private fun reset(b: Button, name: String) { b.isEnabled = true; b.text = "⬇ " + name }
+              private fun reset(b: Button, name: String) {
+                  b.isEnabled = true
+                  b.text = (if (ready(b.tag as String)) "✓ Đã tải · " else "⬇ ") + name
+              }
               private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
           }
           """
