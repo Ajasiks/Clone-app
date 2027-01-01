@@ -474,13 +474,12 @@ jobs:
                       icon.setBounds(0, 0, (52 * d).toInt(), (52 * d).toInt())
                       setCompoundDrawables(null, icon, null, null)
                       setOnClickListener {
-                          Toast.makeText(a, "Đang mở " + label, Toast.LENGTH_SHORT).show()
-                          Thread { BlackBoxCore.get().launchApk(pkg, userId) }.start()
+                          welcome(label, icon) { Thread { BlackBoxCore.get().launchApk(pkg, userId) }.start() }
                       }
-                      setOnLongClickListener { menu(label, pkg, userId); true }
+                      setOnLongClickListener { menu(label, icon, pkg, userId); true }
                   }
 
-              private fun menu(label: String, pkg: String, userId: Int) {
+              private fun menu(label: String, icon: android.graphics.drawable.Drawable, pkg: String, userId: Int) {
                   AlertDialog.Builder(a).setTitle(label)
                       .setItems(arrayOf("Dừng chạy", "Xóa dữ liệu", "Gỡ bản này", "Mở dạng cửa sổ")) { _, i ->
                           val run = {
@@ -492,11 +491,86 @@ jobs:
                                   a.runOnUiThread { refresh() }
                               }.start()
                           }
-                          if (i == 3) window(pkg, userId)
+                          if (i == 3) welcome(label, icon) { window(pkg, userId) }
                           else if (i == 0) run()
                           else AlertDialog.Builder(a).setMessage("Chắc chắn? Dữ liệu của " + label + " sẽ mất.")
                               .setPositiveButton("Đồng ý") { _, _ -> run() }.setNegativeButton("Hủy", null).show()
                       }.show()
+              }
+
+              private fun welcome(label: String, icon: android.graphics.drawable.Drawable, go: () -> Unit) {
+                  val size = { v: Int -> (v * d).toInt() }
+                  val cat = object : android.view.View(a) {
+                      val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+                      override fun onDraw(c: android.graphics.Canvas) {
+                          c.scale(width / 100f, height / 100f)
+                          fun dot(x: Float, y: Float, r: Float, color: Long) {
+                              p.color = color.toInt()
+                              c.drawCircle(x, y, r, p)
+                          }
+                          p.color = 0xFFFFB45C.toInt()
+                          val ears = android.graphics.Path()
+                          ears.moveTo(14f, 55f); ears.lineTo(18f, 8f); ears.lineTo(48f, 30f)
+                          ears.lineTo(52f, 30f); ears.lineTo(82f, 8f); ears.lineTo(86f, 55f)
+                          c.drawPath(ears, p)
+                          dot(50f, 58f, 38f, 0xFFFFB45C)
+                          for (x in listOf(35f, 65f)) {
+                              dot(x, 52f, 6f, 0xFF2B2340)
+                              dot(x + 2f, 50f, 2f, 0xFFFFFFFF)
+                          }
+                          dot(24f, 66f, 6f, 0x99FF6F91)
+                          dot(76f, 66f, 6f, 0x99FF6F91)
+                          dot(50f, 64f, 3f, 0xFFE0557A)
+                          p.color = 0xFF2B2340.toInt()
+                          p.style = android.graphics.Paint.Style.STROKE
+                          p.strokeWidth = 2f
+                          c.drawArc(40f, 62f, 50f, 74f, 0f, 180f, false, p)
+                          c.drawArc(50f, 62f, 60f, 74f, 0f, 180f, false, p)
+                          p.style = android.graphics.Paint.Style.FILL
+                      }
+                  }
+                  val art = ImageView(a).apply { setImageDrawable(icon.constantState?.newDrawable() ?: icon) }
+                  val card = LinearLayout(a).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER
+                      setPadding(size(28), size(24), size(28), size(24))
+                      background = android.graphics.drawable.GradientDrawable().apply {
+                          setColor(-1)
+                          cornerRadius = 28 * d
+                      }
+                      addView(cat, LinearLayout.LayoutParams(size(120), size(120)))
+                      addView(art, LinearLayout.LayoutParams(size(56), size(56)))
+                      addView(TextView(a).apply {
+                          text = "Welcome!\n" + label
+                          gravity = Gravity.CENTER
+                          textSize = 20f
+                          setTextColor(0xFF5B3DF5.toInt())
+                          setPadding(0, size(12), 0, 0)
+                      })
+                  }
+                  val dialog = android.app.Dialog(a)
+                  dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+                  dialog.setContentView(card)
+                  dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
+                  dialog.setCancelable(false)
+                  card.scaleX = 0.3f
+                  card.scaleY = 0.3f
+                  dialog.show()
+                  card.animate().scaleX(1f).scaleY(1f).setDuration(450)
+                      .setInterpolator(android.view.animation.OvershootInterpolator()).start()
+                  art.animate().rotationBy(360f).setStartDelay(250).setDuration(600).start()
+                  val hop = android.animation.ObjectAnimator.ofFloat(cat, "translationY", 0f, -10 * d)
+                  hop.duration = 300
+                  hop.repeatCount = android.animation.ValueAnimator.INFINITE
+                  hop.repeatMode = android.animation.ValueAnimator.REVERSE
+                  hop.start()
+                  postDelayed({
+                      hop.cancel()
+                      if (!a.isFinishing && !a.isDestroyed) {
+                          dialog.dismiss()
+                          go()
+                      }
+                  }, 1600)
               }
 
               private fun window(pkg: String, userId: Int) {
