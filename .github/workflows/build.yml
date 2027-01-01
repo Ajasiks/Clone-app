@@ -335,8 +335,12 @@ jobs:
                       .setNegativeButton("Cài vào clone") { _, _ ->
                           toast("Đang cài vào clone...")
                           Thread {
-                              val r = BlackBoxCore.get().installPackageAsUser(file, 0)
-                              ui.post { toast(if (r.success) "Đã cài, mở lại màn hình chính" else "Lỗi: " + r.msg) }
+                              val core = BlackBoxCore.get()
+                              val pkg = packageManager.getPackageArchiveInfo(file.path, 0)?.packageName
+                              var userId = 0
+                              while (pkg != null && core.getInstalledApplications(0, userId)?.any { it.packageName == pkg } == true) userId++
+                              val r = core.installPackageAsUser(file, userId)
+                              ui.post { toast(if (r.success) "Đã thêm bản clone, quay lại màn hình chính để mở" else "Lỗi: " + r.msg) }
                           }.start()
                       }.show()
               }
@@ -418,6 +422,133 @@ jobs:
           """)
           sub('app/src/main/java/hub/fx/HubFx.kt', 'val old = a.window.callback ?: return',
               'if (a.javaClass.simpleName == "MainActivity") Glass.apply(a)\n            val old = a.window.callback ?: return')
+          # 1 trang duy nhat, 1 app clone duoc nhieu ban
+          os.makedirs('app/src/main/java/hub/home', exist_ok=True)
+          open('app/src/main/java/hub/home/HubHome.kt', 'w', encoding='utf-8').write(r"""package hub.home
+
+          import android.app.Activity
+          import android.app.AlertDialog
+          import android.content.Intent
+          import android.view.Gravity
+          import android.widget.*
+          import top.niunaijun.blackbox.BlackBoxCore
+
+          class HubHome(private val a: Activity) : ScrollView(a) {
+              private val d = resources.displayMetrics.density
+              private val grid = GridLayout(a).apply { columnCount = 4 }
+
+              init { addView(grid); refresh() }
+
+              private fun packages(userId: Int) =
+                  BlackBoxCore.get().getInstalledApplications(0, userId)?.map { it } ?: emptyList()
+
+              fun refresh() {
+                  Thread {
+                      val items = BlackBoxCore.get().users.flatMap { u -> packages(u.id).map { u.id to it } }
+                      a.runOnUiThread {
+                          grid.removeAllViews()
+                          val count = HashMap<String, Int>()
+                          for ((userId, info) in items) {
+                              val n = (count[info.packageName] ?: 0) + 1
+                              count[info.packageName] = n
+                              val label = info.loadLabel(a.packageManager).toString() + if (n > 1) " " + n else ""
+                              grid.addView(cell(label, info.loadIcon(a.packageManager), info.packageName, userId),
+                                  LayoutParams(resources.displayMetrics.widthPixels / 4, -2))
+                          }
+                      }
+                  }.start()
+              }
+
+              private fun cell(label: String, icon: android.graphics.drawable.Drawable, pkg: String, userId: Int) =
+                  TextView(a).apply {
+                      text = label
+                      gravity = Gravity.CENTER
+                      textSize = 12f
+                      maxLines = 2
+                      setTextColor(0xFF1C1B2E.toInt())
+                      setPadding(0, (14 * d).toInt(), 0, 0)
+                      icon.setBounds(0, 0, (52 * d).toInt(), (52 * d).toInt())
+                      setCompoundDrawables(null, icon, null, null)
+                      setOnClickListener {
+                          Toast.makeText(a, "Đang mở " + label, Toast.LENGTH_SHORT).show()
+                          Thread { BlackBoxCore.get().launchApk(pkg, userId) }.start()
+                      }
+                      setOnLongClickListener { menu(label, pkg, userId); true }
+                  }
+
+              private fun menu(label: String, pkg: String, userId: Int) {
+                  AlertDialog.Builder(a).setTitle(label)
+                      .setItems(arrayOf("Dừng chạy", "Xóa dữ liệu", "Gỡ bản này")) { _, i ->
+                          val run = {
+                              Thread {
+                                  val core = BlackBoxCore.get()
+                                  core.stopPackage(pkg, userId)
+                                  if (i == 1) core.clearPackage(pkg, userId)
+                                  if (i == 2) core.uninstallPackageAsUser(pkg, userId)
+                                  a.runOnUiThread { refresh() }
+                              }.start()
+                          }
+                          if (i == 0) run()
+                          else AlertDialog.Builder(a).setMessage("Chắc chắn? Dữ liệu của " + label + " sẽ mất.")
+                              .setPositiveButton("Đồng ý") { _, _ -> run() }.setNegativeButton("Hủy", null).show()
+                      }.show()
+              }
+
+              fun pick() {
+                  val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                  val apps = a.packageManager.queryIntentActivities(launcher, 0).map { it.activityInfo.applicationInfo }
+                      .distinctBy { it.packageName }.filter { it.packageName != a.packageName }
+                      .map { it.packageName to it.loadLabel(a.packageManager).toString() }
+                      .sortedBy { it.second.lowercase() }
+                  AlertDialog.Builder(a).setTitle("Chọn app để clone")
+                      .setItems(apps.map { it.second }.toTypedArray()) { _, i -> clone(apps[i].first) }.show()
+              }
+
+              private fun clone(pkg: String) {
+                  Toast.makeText(a, "Đang clone...", Toast.LENGTH_SHORT).show()
+                  Thread {
+                      var userId = 0
+                      while (packages(userId).any { it.packageName == pkg }) userId++
+                      val r = BlackBoxCore.get().installPackageAsUser(pkg, userId)
+                      a.runOnUiThread {
+                          Toast.makeText(a, if (r.success) "Đã thêm bản clone" else "Lỗi: " + r.msg, Toast.LENGTH_LONG).show()
+                          refresh()
+                      }
+                  }.start()
+              }
+          }
+          """)
+
+          def body(s, signature, new):
+              start = s.index(signature)
+              i = s.index('{', start)
+              depth = 0
+              for j in range(i, len(s)):
+                  depth += {'{': 1, '}': -1}.get(s[j], 0)
+                  if depth == 0:
+                      return s[:i] + new + s[j + 1:]
+              raise AssertionError(signature)
+
+          s = open(main, encoding='utf-8').read()
+          s = body(s, 'private fun initViewPager()', """{
+                  val pager = viewBinding.viewPager
+                  val view = hub.home.HubHome(this)
+                  home = view
+                  pager.visibility = android.view.View.GONE
+                  viewBinding.dotsIndicator.visibility = android.view.View.GONE
+                  val parent = pager.parent as android.view.ViewGroup
+                  parent.addView(view, parent.indexOfChild(pager), pager.layoutParams)
+                  viewBinding.toolbarLayout.toolbar.subtitle = "Giữ vào app để xem tùy chọn"
+              }""")
+          s = body(s, 'private fun initFab()', """{
+                  viewBinding.fab.setOnClickListener { home?.pick() }
+              }""")
+          s = body(s, 'fun scanUser()', """{
+                  home?.refresh()
+              }""")
+          s = s.replace('private var currentUser = 0', 'private var currentUser = 0\n    private var home: hub.home.HubHome? = null')
+          s = s.replace('private fun initViewPager()', 'override fun onResume() {\n        super.onResume()\n        home?.refresh()\n    }\n\n    private fun initViewPager()')
+          open(main, 'w', encoding='utf-8').write(s)
           PY
           pip install --break-system-packages pillow
           python3 patch.py
