@@ -234,6 +234,29 @@ jobs:
 
           class DownloadActivity : Activity() {
               companion object {
+                  // So so build voi ban moi nhat tren Releases (tag v<run>-<attempt>)
+                  fun checkUpdate(a: Activity) {
+                      Thread {
+                          try {
+                              val conn = URL("https://api.github.com/repos/__REPO__/releases/latest").openConnection()
+                              conn.connectTimeout = 15000
+                              conn.readTimeout = 15000
+                              val r = org.json.JSONObject(conn.getInputStream().bufferedReader().readText())
+                              val v = r.getString("tag_name").removePrefix("v").split("-").map { it.toInt() }
+                              if (v[0] < __RUN__ || (v[0] == __RUN__ && v[1] <= __ATTEMPT__)) return@Thread
+                              val url = r.getJSONArray("assets").getJSONObject(0).getString("browser_download_url")
+                              a.runOnUiThread {
+                                  if (!a.isFinishing && !a.isDestroyed) AlertDialog.Builder(a).setTitle("Có bản mới, cập nhật?")
+                                      .setPositiveButton("Cập nhật") { _, _ ->
+                                          a.startActivity(Intent(a, DownloadActivity::class.java).putExtra("update", url))
+                                      }
+                                      .setNegativeButton("Để sau", null)
+                                      .show()
+                              }
+                          } catch (e: Exception) {}
+                      }.start()
+                  }
+
                   // Bao khi apps.json co link moi; lan dau chi ghi nho danh sach hien tai
                   fun notifyNew(a: Activity) {
                       Thread {
@@ -277,7 +300,12 @@ jobs:
                       fitsSystemWindows = true
                       addView(box)
                   })
-                  load()
+                  val update = intent.getStringExtra("update")
+                  if (update == null) load()
+                  else {
+                      add("HUBVN Clone bản mới", update)
+                      box.getChildAt(0).performClick()
+                  }
               }
 
               override fun onDestroy() { ui.removeCallbacksAndMessages(null); super.onDestroy() }
@@ -360,12 +388,9 @@ jobs:
 
               private fun ask(name: String, id: Long, file: File) {
                   if (isFinishing) return
+                  if (intent.hasExtra("update")) { install(id); return }
                   AlertDialog.Builder(this).setTitle("Đã tải " + name)
-                      .setPositiveButton("Cài vào máy") { _, _ ->
-                          val uri = getSystemService(DownloadManager::class.java).getUriForDownloadedFile(id)
-                          startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                              .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                      }
+                      .setPositiveButton("Cài vào máy") { _, _ -> install(id) }
                       .setNegativeButton("Cài vào clone") { _, _ ->
                           toast("Đang cài vào clone...")
                           Thread {
@@ -379,12 +404,20 @@ jobs:
                       }.show()
               }
 
+              private fun install(id: Long) {
+                  val uri = getSystemService(DownloadManager::class.java).getUriForDownloadedFile(id)
+                  startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+              }
+
               private fun reset(b: Button, name: String) { b.isEnabled = true; b.text = "⬇ " + name }
               private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
           }
           """
           open('app/src/main/java/hub/dl/DownloadActivity.kt', 'w', encoding='utf-8').write(
-              kt.replace('__REPO__', os.environ.get('GITHUB_REPOSITORY', 'owner/repo')))
+              kt.replace('__REPO__', os.environ.get('GITHUB_REPOSITORY', 'owner/repo'))
+              .replace('__RUN__', os.environ.get('GITHUB_RUN_NUMBER', '0'))
+              .replace('__ATTEMPT__', os.environ.get('GITHUB_RUN_ATTEMPT', '0')))
           man = 'app/src/main/AndroidManifest.xml'
           sub(man, '<application', '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <uses-permission android:name="android.permission.INTERNET" />\n    <application')
           sub(man, '</application>', '<activity android:name="hub.dl.DownloadActivity" android:exported="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />\n    </application>')
@@ -471,7 +504,7 @@ jobs:
               private val d = resources.displayMetrics.density
               private val grid = GridLayout(a).apply { columnCount = 4 }
 
-              init { addView(grid); refresh(); hub.dl.DownloadActivity.notifyNew(a) }
+              init { addView(grid); refresh(); hub.dl.DownloadActivity.notifyNew(a); hub.dl.DownloadActivity.checkUpdate(a) }
 
               private fun packages(userId: Int) =
                   BlackBoxCore.get().getInstalledApplications(0, userId)?.map { it } ?: emptyList()
