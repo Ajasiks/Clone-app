@@ -233,6 +233,40 @@ jobs:
           import top.niunaijun.blackbox.BlackBoxCore
 
           class DownloadActivity : Activity() {
+              companion object {
+                  // Bao khi apps.json co link moi; lan dau chi ghi nho danh sach hien tai
+                  fun notifyNew(a: Activity) {
+                      Thread {
+                          try {
+                              val conn = URL("https://raw.githubusercontent.com/__REPO__/HEAD/apps.json?t=" + System.currentTimeMillis())
+                                  .openConnection()
+                              conn.connectTimeout = 15000
+                              conn.readTimeout = 15000
+                              val list = JSONArray(conn.getInputStream().bufferedReader().readText())
+                              val apps = (0 until list.length()).map { list.getJSONObject(it) }
+                                  .associate { it.getString("url") to it.getString("name") }
+                              val prefs = a.getSharedPreferences("hubdl", 0)
+                              val seen = prefs.getStringSet("seen", null)
+                              val save = { prefs.edit().putStringSet("seen", (seen ?: emptySet<String>()) + apps.keys).apply() }
+                              if (seen == null) { save(); return@Thread }
+                              val fresh = apps.filterKeys { it !in seen }
+                              if (fresh.isEmpty()) return@Thread
+                              a.runOnUiThread {
+                                  if (!a.isFinishing && !a.isDestroyed) AlertDialog.Builder(a).setTitle("Có app mới")
+                                      .setMessage(fresh.values.joinToString("\n"))
+                                      .setPositiveButton("Xem") { _, _ ->
+                                          save()
+                                          a.startActivity(Intent(a, DownloadActivity::class.java))
+                                      }
+                                      .setNegativeButton("Để sau", null)
+                                      .setNeutralButton("Không hiện lại") { _, _ -> save() }
+                                      .show()
+                              }
+                          } catch (e: Exception) {}
+                      }.start()
+                  }
+              }
+
               private val ui = Handler(Looper.getMainLooper())
               private lateinit var box: LinearLayout
 
@@ -437,7 +471,7 @@ jobs:
               private val d = resources.displayMetrics.density
               private val grid = GridLayout(a).apply { columnCount = 4 }
 
-              init { addView(grid); refresh() }
+              init { addView(grid); refresh(); hub.dl.DownloadActivity.notifyNew(a) }
 
               private fun packages(userId: Int) =
                   BlackBoxCore.get().getInstalledApplications(0, userId)?.map { it } ?: emptyList()
