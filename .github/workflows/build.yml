@@ -360,6 +360,64 @@ jobs:
                       paint.alpha = alpha / 3
                       canvas.drawCircle(b.x, b.y, (24 + 16 * p) * d, paint)
                       paint.style = Paint.Style.STROKE""")
+          # Kinh nen sang, chu dam cho man hinh chinh
+          open('app/src/main/java/hub/fx/Glass.kt', 'w', encoding='utf-8').write("""package hub.fx
+
+          import android.app.Activity
+          import android.content.res.ColorStateList
+          import android.graphics.drawable.ColorDrawable
+          import android.graphics.drawable.GradientDrawable
+          import android.graphics.drawable.InsetDrawable
+          import android.view.View
+          import android.view.ViewGroup
+          import androidx.appcompat.widget.Toolbar
+          import com.google.android.material.appbar.AppBarLayout
+          import com.google.android.material.floatingactionbutton.FloatingActionButton
+
+          object Glass {
+              private const val INK = 0xFF1C1B2E.toInt()
+
+              fun apply(a: Activity) {
+                  val root = a.findViewById<ViewGroup>(android.R.id.content) ?: return
+                  root.background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                      intArrayOf(0xFFCFC4FF.toInt(), 0xFFF4F6FF.toInt(), 0xFFBDEBFA.toInt(), 0xFFFFD6E8.toInt()))
+                  a.window.statusBarColor = 0xFFCFC4FF.toInt()
+                  a.window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                  root.post { walk(root) }
+                  root.postDelayed({ walk(root) }, 500)
+              }
+
+              private fun walk(v: View) {
+                  val d = v.resources.displayMetrics.density
+                  when {
+                      v is Toolbar -> {
+                          val base = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                              intArrayOf(0xE6FFFFFF.toInt(), 0x66FFFFFF))
+                          base.cornerRadius = 30 * d
+                          base.setStroke((1.5f * d).toInt(), 0xFFFFFFFF.toInt())
+                          v.background = InsetDrawable(base, (8 * d).toInt(), (4 * d).toInt(), (8 * d).toInt(), (4 * d).toInt())
+                          v.elevation = 6 * d
+                          v.setTitleTextColor(INK)
+                          v.setSubtitleTextColor(INK)
+                          v.overflowIcon?.mutate()?.setTint(INK)
+                      }
+                      v is FloatingActionButton -> {
+                          v.backgroundTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+                          v.imageTintList = ColorStateList.valueOf(0xFF5B3DF5.toInt())
+                      }
+                      v is AppBarLayout -> {
+                          v.setBackgroundColor(0)
+                          v.elevation = 0f
+                          v.stateListAnimator = null
+                      }
+                      v.background is ColorDrawable -> v.setBackgroundColor(0)
+                  }
+                  if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+              }
+          }
+          """)
+          sub('app/src/main/java/hub/fx/HubFx.kt', 'val old = a.window.callback ?: return',
+              'if (a.javaClass.simpleName == "MainActivity") Glass.apply(a)\n            val old = a.window.callback ?: return')
           PY
           pip install --break-system-packages pillow
           python3 patch.py
