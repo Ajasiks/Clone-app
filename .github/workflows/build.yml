@@ -482,7 +482,7 @@ jobs:
 
               private fun menu(label: String, pkg: String, userId: Int) {
                   AlertDialog.Builder(a).setTitle(label)
-                      .setItems(arrayOf("Dừng chạy", "Xóa dữ liệu", "Gỡ bản này")) { _, i ->
+                      .setItems(arrayOf("Dừng chạy", "Xóa dữ liệu", "Gỡ bản này", "Mở dạng cửa sổ")) { _, i ->
                           val run = {
                               Thread {
                                   val core = BlackBoxCore.get()
@@ -492,10 +492,19 @@ jobs:
                                   a.runOnUiThread { refresh() }
                               }.start()
                           }
-                          if (i == 0) run()
+                          if (i == 3) window(pkg, userId)
+                          else if (i == 0) run()
                           else AlertDialog.Builder(a).setMessage("Chắc chắn? Dữ liệu của " + label + " sẽ mất.")
                               .setPositiveButton("Đồng ý") { _, _ -> run() }.setNegativeButton("Hủy", null).show()
                       }.show()
+              }
+
+              private fun window(pkg: String, userId: Int) {
+                  Thread {
+                      BlackBoxCore.get().stopPackage(pkg, userId)
+                      val intent = BlackBoxCore.getBPackageManager().getLaunchIntentForPackage(pkg, userId) ?: return@Thread
+                      BlackBoxCore.getBActivityManager().startActivity(intent.putExtra("hub_window", true), userId)
+                  }.start()
               }
 
               fun pick() {
@@ -566,6 +575,15 @@ jobs:
           s = s.replace('private var currentUser = 0', 'private var currentUser = 0\n    private var home: hub.home.HubHome? = null')
           s = s.replace('private fun initViewPager()', 'override fun onResume() {\n        super.onResume()\n        home?.refresh()\n    }\n\n    private fun initViewPager()')
           open(main, 'w', encoding='utf-8').write(s)
+          # Mo app clone dang cua so (5 = freeform, may phai bat "cua so tu do")
+          sub(core + 'core/system/am/ActivityStack.java', 'BlackBoxCore.getContext().startActivity(shadow);', """android.os.Bundle opts = null;
+                  if (intent.getBooleanExtra("hub_window", false) && android.os.Build.VERSION.SDK_INT >= 24) {
+                      android.util.DisplayMetrics m = BlackBoxCore.getContext().getResources().getDisplayMetrics();
+                      opts = android.app.ActivityOptions.makeBasic().setLaunchBounds(new android.graphics.Rect(
+                              m.widthPixels / 10, m.heightPixels / 5, m.widthPixels * 9 / 10, m.heightPixels * 4 / 5)).toBundle();
+                      opts.putInt("android.activity.windowingMode", 5);
+                  }
+                  BlackBoxCore.getContext().startActivity(shadow, opts);""")
           PY
           pip install --break-system-packages pillow
           python3 patch.py
