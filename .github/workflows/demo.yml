@@ -1,0 +1,351 @@
+name: glass-demo
+on: workflow_dispatch
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Tao project
+        run: |
+          mkdir -p app/src/main/java/com/hub/glass/
+          cat > settings.gradle.kts <<'HUBEOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include(":app")
+          HUBEOF
+          cat > gradle.properties <<'HUBEOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx3g
+          HUBEOF
+          cat > build.gradle.kts <<'HUBEOF'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+              id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
+          }
+          HUBEOF
+          cat > app/build.gradle.kts <<'HUBEOF'
+          plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id("org.jetbrains.kotlin.plugin.compose") }
+          android {
+              namespace = "com.hub.glass"
+              compileSdk = 35
+              defaultConfig { applicationId = "com.hub.glass"; minSdk = 24; targetSdk = 34; versionCode = 1; versionName = "1" }
+              buildFeatures { compose = true }
+              compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies {
+              implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+              implementation("androidx.compose.ui:ui")
+              implementation("androidx.compose.foundation:foundation")
+              implementation("androidx.activity:activity-compose:1.9.3")
+              implementation("androidx.dynamicanimation:dynamicanimation:1.0.0")
+          }
+          HUBEOF
+          cat > app/src/main/AndroidManifest.xml <<'HUBEOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:label="Glass Demo" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          HUBEOF
+          cat > app/src/main/java/com/hub/glass/MainActivity.kt <<'HUBEOF'
+          package com.hub.glass
+
+          import android.os.Bundle
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+
+          class MainActivity : ComponentActivity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContent { GlassDemo() }
+              }
+          }
+          HUBEOF
+          cat > app/src/main/java/com/hub/glass/LiquidGlassShader.kt <<'HUBEOF'
+          package com.hub.glass
+
+          // content = nền đã blur
+          const val GLASS_AGSL = """
+          uniform shader content;
+          uniform float2 size; uniform float2 light;
+          uniform float radius; uniform float spec; uniform float refr;
+          float sdf(float2 p) { float2 q = abs(p) - (size*0.5 - radius);
+            return length(max(q,0.0)) + min(max(q.x,q.y),0.0) - radius; }
+          half4 main(float2 xy) {
+            float2 p = xy - size*0.5;
+            float d = sdf(p);
+            float2 n = normalize(float2(sdf(p+float2(1,0))-sdf(p-float2(1,0)),
+                                        sdf(p+float2(0,1))-sdf(p-float2(0,1))) + 0.0001);
+            float edge = smoothstep(-28.0, 0.0, d);
+            half4 c = content.eval(xy - n * edge * edge * refr);
+            float rim = smoothstep(-3.0, -0.5, d);
+            float dir = clamp(dot(n, normalize(float2(-1,-1)))*0.5 + 0.5, 0.0, 1.0);
+            float glow = exp(-distance(xy, light) / (size.y*0.5 + 1.0));
+            c.rgb += half3(spec * (rim*(0.15 + dir*0.85) + glow*0.18));
+            c.rgb += half3((fract(sin(dot(xy, float2(12.99,78.23)))*43758.5) - 0.5) / 64.0);
+            return c;
+          }
+          """
+
+          // Cho cửa sổ nổi: chỉ vẽ ánh sáng, không lấy được nền phía sau
+          const val RIM_AGSL = """
+          uniform float2 size; uniform float2 light; uniform float radius;
+          half4 main(float2 xy) {
+            float2 q = abs(xy - size*0.5) - (size*0.5 - radius);
+            float d = length(max(q,0.0)) + min(max(q.x,q.y),0.0) - radius;
+            float rim = smoothstep(-3.0, -0.5, d) * (1.0 - 0.8*(xy.x+xy.y)/(size.x+size.y));
+            float glow = exp(-distance(xy, light) / (size.y*0.6 + 1.0)) * 0.25;
+            float a = clamp(rim*0.8 + glow, 0.0, 1.0) * step(d, 0.0);
+            return half4(a, a, a, a);
+          }
+          """
+          HUBEOF
+          cat > app/src/main/java/com/hub/glass/LiquidGlassModifier.kt <<'HUBEOF'
+          package com.hub.glass
+
+          import android.app.ActivityManager
+          import android.content.Context
+          import android.graphics.Bitmap
+          import android.graphics.ColorMatrix
+          import android.graphics.ColorMatrixColorFilter
+          import android.graphics.RenderEffect
+          import android.graphics.RuntimeShader
+          import android.graphics.Shader
+          import android.os.Build
+          import android.os.PowerManager
+          import android.os.Process
+          import androidx.compose.animation.core.*
+          import androidx.compose.foundation.gestures.awaitEachGesture
+          import androidx.compose.foundation.gestures.awaitFirstDown
+          import androidx.compose.foundation.isSystemInDarkTheme
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.composed
+          import androidx.compose.ui.draw.drawWithContent
+          import androidx.compose.ui.geometry.*
+          import androidx.compose.ui.graphics.*
+          import androidx.compose.ui.graphics.drawscope.Stroke
+          import androidx.compose.ui.graphics.drawscope.clipPath
+          import androidx.compose.ui.graphics.drawscope.translate
+          import androidx.compose.ui.graphics.graphicsLayer
+          import androidx.compose.ui.graphics.layer.GraphicsLayer
+          import androidx.compose.ui.graphics.layer.drawLayer
+          import androidx.compose.ui.input.pointer.pointerInput
+          import androidx.compose.ui.layout.onGloballyPositioned
+          import androidx.compose.ui.layout.positionInRoot
+          import androidx.compose.ui.platform.LocalContext
+          import androidx.compose.ui.unit.Dp
+          import androidx.compose.ui.unit.dp
+
+          class GlassState(val layer: GraphicsLayer) { var origin by mutableStateOf(Offset.Zero) }
+
+          @Composable
+          fun rememberGlassState(): GlassState {
+              val layer = rememberGraphicsLayer()
+              return remember(layer) { GlassState(layer) }
+          }
+
+          /** Gắn vào NỀN. Card kính phải nằm cạnh nền, không được là con của nó. */
+          fun Modifier.glassSource(s: GlassState) = onGloballyPositioned { s.origin = it.positionInRoot() }
+              .drawWithContent { s.layer.record { this@drawWithContent.drawContent() }; drawLayer(s.layer) }
+
+          fun isWeakDevice(c: Context): Boolean {
+              val am = c.getSystemService(ActivityManager::class.java)
+              val info = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+              return am.isLowRamDevice || c.getSystemService(PowerManager::class.java).isPowerSaveMode ||
+                  (!Process.is64Bit() && info.totalMem < 4_500_000_000L)
+          }
+
+          fun Modifier.liquidGlass(
+              state: GlassState, blurRadius: Dp = 18.dp, cornerRadius: Dp = 24.dp,
+              tintAlpha: Float = 0.3f, specularStrength: Float = 0.5f, enableRefraction: Boolean = true
+          ): Modifier = composed {
+              val context = LocalContext.current
+              val dark = isSystemInDarkTheme()
+              val blur = Build.VERSION.SDK_INT >= 31 && !remember { isWeakDevice(context) }
+              val layer = rememberGraphicsLayer()
+              val cache = remember(blurRadius, cornerRadius, specularStrength, enableRefraction) { EffectCache() }
+              var pos by remember { mutableStateOf(Offset.Zero) }
+              var target by remember { mutableStateOf(Offset.Zero) }
+              var pressed by remember { mutableStateOf(false) }
+              val light = animateOffsetAsState(target, spring(0.6f, 300f), label = "light")
+              val scale = animateFloatAsState(if (pressed) 0.97f else 1f, spring(0.45f, 500f), label = "scale")
+              val noise = remember { noiseBrush() }
+
+              this.onGloballyPositioned { pos = it.positionInRoot() }
+                  .pointerInput(Unit) {
+                      awaitEachGesture {
+                          target = awaitFirstDown(requireUnconsumed = false).position; pressed = true
+                          do {
+                              val e = awaitPointerEvent()
+                              target = e.changes.first().position
+                          } while (e.changes.any { it.pressed })
+                          pressed = false; target = Offset.Zero
+                      }
+                  }
+                  .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+                  .drawWithContent {
+                      val r = cornerRadius.toPx()
+                      val path = Path().apply { addRoundRect(RoundRect(size.toRect(), CornerRadius(r))) }
+                      clipPath(path) {
+                          if (blur) {
+                              layer.record {
+                                  translate(state.origin.x - pos.x, state.origin.y - pos.y) { drawLayer(state.layer) }
+                              }
+                              layer.renderEffect = cache.get(size, light.value, r, blurRadius.toPx(),
+                                  specularStrength, if (enableRefraction) 18.dp.toPx() else 0f)
+                              drawLayer(layer)
+                          }
+                          val tint = if (dark) Color.Black else Color.White
+                          drawRect(tint.copy(alpha = if (blur) tintAlpha else maxOf(tintAlpha, 0.6f)))
+                          if (Build.VERSION.SDK_INT < 33) {
+                              drawRect(Brush.radialGradient(listOf(Color.White.copy(0.18f * specularStrength), Color.Transparent),
+                                  center = light.value, radius = size.maxDimension))
+                              if (blur) drawRect(noise, alpha = 0.04f)
+                          }
+                      }
+                      drawPath(path, Brush.linearGradient(listOf(Color.White.copy(specularStrength),
+                          Color.White.copy(0.05f), Color.White.copy(specularStrength * 0.3f))), style = Stroke(1.dp.toPx()))
+                      drawContent()
+                  }
+          }
+
+          fun noiseBrush(): ShaderBrush {
+              val rnd = java.util.Random(1)
+              val pixels = IntArray(64 * 64) { val v = rnd.nextInt(256); android.graphics.Color.rgb(v, v, v) }
+              val bmp = Bitmap.createBitmap(pixels, 64, 64, Bitmap.Config.ARGB_8888).asImageBitmap()
+              return ShaderBrush(ImageShader(bmp, TileMode.Repeated, TileMode.Repeated))
+          }
+
+          /** Chỉ tạo lại RenderEffect khi kích thước hoặc điểm sáng đổi. */
+          private class EffectCache {
+              private var key: Pair<Size, Offset>? = null
+              private var effect: androidx.compose.ui.graphics.RenderEffect? = null
+              private val shader = if (Build.VERSION.SDK_INT >= 33) RuntimeShader(GLASS_AGSL) else null
+
+              fun get(size: Size, light: Offset, r: Float, blurPx: Float, spec: Float, refr: Float)
+                  : androidx.compose.ui.graphics.RenderEffect? {
+                  if (Build.VERSION.SDK_INT < 31) return null
+                  if (key == size to light) return effect
+                  key = size to light
+                  val sat = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1.5f) })
+                  var fx = RenderEffect.createColorFilterEffect(sat,
+                      RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP))
+                  if (Build.VERSION.SDK_INT >= 33 && shader != null) {
+                      shader.setFloatUniform("size", size.width, size.height)
+                      shader.setFloatUniform("light", light.x, light.y)
+                      shader.setFloatUniform("radius", r)
+                      shader.setFloatUniform("spec", spec)
+                      shader.setFloatUniform("refr", refr)
+                      fx = RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(shader, "content"), fx)
+                  }
+                  return fx.asComposeRenderEffect().also { effect = it }
+              }
+          }
+          HUBEOF
+          cat > app/src/main/java/com/hub/glass/LiquidGlassOverlayView.kt <<'HUBEOF'
+          package com.hub.glass
+
+          import android.content.Context
+          import android.content.res.Configuration
+          import android.graphics.*
+          import android.os.Build
+          import android.view.MotionEvent
+          import android.widget.FrameLayout
+          import androidx.dynamicanimation.animation.*
+
+          /** Dùng cho WindowManager. Không blur được app phía sau, chỉ giả kính bằng tint + ánh sáng. */
+          class LiquidGlassOverlayView(context: Context, private val corner: Float = 24f) : FrameLayout(context) {
+              private val d = resources.displayMetrics.density
+              private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val rim = if (Build.VERSION.SDK_INT >= 33) RuntimeShader(RIM_AGSL) else null
+              private var lx = 0f
+              private var ly = 0f
+              private val sx = spring { lx = it }
+              private val sy = spring { ly = it }
+
+              init { setWillNotDraw(false) }
+
+              private fun spring(set: (Float) -> Unit) = SpringAnimation(FloatValueHolder()).apply {
+                  spring = SpringForce(0f).setStiffness(300f).setDampingRatio(0.6f)
+                  addUpdateListener { _, v, _ -> set(v); invalidate() }
+              }
+
+              override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+                  val up = e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL
+                  sx.animateToFinalPosition(if (up) 0f else e.x)
+                  sy.animateToFinalPosition(if (up) 0f else e.y)
+                  return super.dispatchTouchEvent(e)
+              }
+
+              override fun onDraw(canvas: Canvas) {
+                  val r = corner * d
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+                  paint.style = Paint.Style.FILL
+                  paint.shader = null
+                  paint.color = if (dark) 0xCC15151C.toInt() else 0xD9F4F4FA.toInt()
+                  canvas.drawRoundRect(0f, 0f, w, h, r, r, paint)
+                  paint.color = Color.BLACK
+                  if (Build.VERSION.SDK_INT >= 33 && rim != null) {
+                      rim.setFloatUniform("size", w, h)
+                      rim.setFloatUniform("light", lx, ly)
+                      rim.setFloatUniform("radius", r)
+                      paint.shader = rim
+                  } else {
+                      paint.style = Paint.Style.STROKE
+                      paint.strokeWidth = d
+                      paint.shader = LinearGradient(0f, 0f, w, h, 0x99FFFFFF.toInt(), 0x11FFFFFF, Shader.TileMode.CLAMP)
+                  }
+                  canvas.drawRoundRect(0f, 0f, w, h, r, r, paint)
+              }
+          }
+          HUBEOF
+          cat > app/src/main/java/com/hub/glass/GlassDemo.kt <<'HUBEOF'
+          package com.hub.glass
+
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.clickable
+          import androidx.compose.foundation.isSystemInDarkTheme
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.text.BasicText
+          import androidx.compose.runtime.Composable
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.*
+          import androidx.compose.ui.text.TextStyle
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+
+          @Composable
+          fun GlassDemo() {
+              val glass = rememberGlassState()
+              val style = TextStyle(color = if (isSystemInDarkTheme()) Color.White else Color(0xFF111111), fontSize = 17.sp)
+              Box(Modifier.fillMaxSize()) {
+                  Box(Modifier.fillMaxSize().glassSource(glass).background(
+                      Brush.linearGradient(listOf(Color(0xFF6C4EFF), Color(0xFF16B6E6), Color(0xFFFF5FA2)))))
+                  Column(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp),
+                      verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                      for (name in listOf("Discord (clone)", "Zalo (clone)"))
+                          Box(Modifier.fillMaxWidth().height(110.dp).liquidGlass(glass).padding(20.dp)) { BasicText(name, style = style) }
+                      Box(Modifier.liquidGlass(glass, cornerRadius = 50.dp).clickable { }.padding(28.dp, 14.dp)) {
+                          BasicText("Thêm app", style = style) }
+                  }
+                  Row(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(16.dp).fillMaxWidth()
+                      .liquidGlass(glass, cornerRadius = 40.dp).padding(18.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                      listOf("Trang chủ", "Tải app", "Cài đặt").forEach { BasicText(it, style = style) }
+                  }
+              }
+          }
+          HUBEOF
+      - run: gradle :app:assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with: { name: GlassDemo, path: app/build/outputs/apk/debug/app-debug.apk }
