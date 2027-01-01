@@ -447,6 +447,10 @@ jobs:
                       val items = BlackBoxCore.get().users.flatMap { u -> packages(u.id).map { u.id to it } }
                       a.runOnUiThread {
                           grid.removeAllViews()
+                          if (items.isEmpty()) grid.addView(TextView(a).apply {
+                              text = "Chưa có bản clone nào, bấm + để thêm"
+                              setPadding((24 * d).toInt(), (24 * d).toInt(), 0, 0)
+                          })
                           val count = HashMap<String, Int>()
                           for ((userId, info) in items) {
                               val n = (count[info.packageName] ?: 0) + 1
@@ -498,10 +502,20 @@ jobs:
                   val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                   val apps = a.packageManager.queryIntentActivities(launcher, 0).map { it.activityInfo.applicationInfo }
                       .distinctBy { it.packageName }.filter { it.packageName != a.packageName }
-                      .map { it.packageName to it.loadLabel(a.packageManager).toString() }
-                      .sortedBy { it.second.lowercase() }
+                          .map { Triple(it.packageName, it.loadLabel(a.packageManager).toString(), it) }
+                          .sortedBy { it.second.lowercase() }
+                      val adapter = object : ArrayAdapter<String>(a, android.R.layout.simple_list_item_1, apps.map { it.second }) {
+                          override fun getView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup): android.view.View {
+                              val row = super.getView(position, convertView, parent) as TextView
+                              val icon = apps[position].third.loadIcon(a.packageManager)
+                              icon.setBounds(0, 0, (40 * d).toInt(), (40 * d).toInt())
+                              row.setCompoundDrawables(icon, null, null, null)
+                              row.compoundDrawablePadding = (16 * d).toInt()
+                              return row
+                          }
+                      }
                   AlertDialog.Builder(a).setTitle("Chọn app để clone")
-                      .setItems(apps.map { it.second }.toTypedArray()) { _, i -> clone(apps[i].first) }.show()
+                          .setAdapter(adapter) { _, i -> clone(apps[i].first) }.show()
               }
 
               private fun clone(pkg: String) {
@@ -534,10 +548,13 @@ jobs:
                   val pager = viewBinding.viewPager
                   val view = hub.home.HubHome(this)
                   home = view
-                  pager.visibility = android.view.View.GONE
+                  pager.visibility = android.view.View.INVISIBLE
                   viewBinding.dotsIndicator.visibility = android.view.View.GONE
                   val parent = pager.parent as android.view.ViewGroup
-                  parent.addView(view, parent.indexOfChild(pager), pager.layoutParams)
+                  val params = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams(-1, 0)
+                  params.topToBottom = R.id.toolbar_layout
+                  params.bottomToBottom = 0
+                  parent.addView(view, parent.indexOfChild(pager) + 1, params)
                   viewBinding.toolbarLayout.toolbar.subtitle = "Giữ vào app để xem tùy chọn"
               }""")
           s = body(s, 'private fun initFab()', """{
